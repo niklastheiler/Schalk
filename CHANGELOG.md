@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.9.1
+
+- Abhängigkeiten aktualisiert (Dependabot): Bump the python-packages group with 3 updates
+
 ## 1.4.9
 
 - Ein fehlender Beleg im Archiv wird überall gleich gemeldet und im Protokoll vermerkt (auch im Kassenbuch)
