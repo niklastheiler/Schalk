@@ -5,6 +5,9 @@
 # 3. release: if something that changes the software was merged, auto-release.yml publishes ONE new release
 #    (fourth version number). Updates of GitHub Actions only touch the build and need no release.
 #
+# Dependabot pull requests are also merged right away: as soon as their check (E-Rechnung prüfen) is green, this
+# workflow runs only the dependabot and release steps (workflow_run). The weekly run still catches the rest.
+#
 # Repository settings this needs (Settings -> Actions -> General): "Allow GitHub Actions to create and approve
 # pull requests". If main is protected by a ruleset that demands reviews, the merge steps fail and the pull
 # requests stay open for a manual merge.
@@ -14,6 +17,10 @@ on:
   schedule:
     - cron: "17 5 * * 1" # Mondays 05:17 UTC
   workflow_dispatch:
+  # A finished check of a pull request: only green Dependabot pull requests start the merge (see the jobs)
+  workflow_run:
+    workflows: ["E-Rechnung prüfen"]
+    types: [completed]
 
 permissions:
   contents: write
@@ -26,6 +33,8 @@ concurrency:
 
 jobs:
   rules:
+    # Only weekly or by hand; a finished Dependabot check merges just the dependency updates
+    if: github.event_name != 'workflow_run'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     outputs:
@@ -120,7 +129,13 @@ jobs:
 
   dependabot:
     needs: rules
-    if: always() # the rules job failing (red check) must not hold back the dependency updates
+    # The rules job failing (red check) must not hold back the dependency updates. Started by a finished check:
+    # only a green check of a Dependabot pull request (never code of the pull request runs here)
+    if: >-
+      always() && (github.event_name != 'workflow_run' || (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'pull_request' &&
+        startsWith(github.event.workflow_run.head_branch, 'dependabot/')))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     outputs:
