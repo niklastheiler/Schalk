@@ -121,6 +121,7 @@ class InvoiceEditor(DocumentEditor):
             credit_amount=credit,
             credit_desc=self.creditDescEdit.text().strip() if credit > 0 else "",
             tax_exemption_reason=exemption_reason,
+            **self.vehicle_values(),
         )
         if self.current_id:
             self.db_controller.update_invoice(invoice_id=self.current_id, **fields)

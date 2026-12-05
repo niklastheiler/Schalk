@@ -91,6 +91,11 @@ class Invoice(Base):
     # Archived PDF/A-3 (ZUGFeRD) exactly as issued
     pdf_path = Column(String)
     pdf_hash = Column(String)
+    # Vehicle data (workshops), see src/utils/vehicle.py; part of the sealed invoice
+    vehicle_plate = Column(String)
+    vehicle_model = Column(String)
+    vehicle_year = Column(String)
+    vehicle_mileage = Column(String)
 
     # Not loaded for the list cache; DBController.get_invoice() loads them for one document
     customer = relationship("Customer")
@@ -124,6 +129,11 @@ class Quote(Base):
     tax_exemption_reason = Column(String)
     created_at = Column(DateTime, default=_utcnow)
     archived_at = Column(DateTime)
+    # Vehicle data (workshops), see src/utils/vehicle.py
+    vehicle_plate = Column(String)
+    vehicle_model = Column(String)
+    vehicle_year = Column(String)
+    vehicle_mileage = Column(String)
 
     customer = relationship("Customer")
     items = relationship("QuoteItem", back_populates="quote", cascade="all, delete-orphan", order_by="QuoteItem.id")

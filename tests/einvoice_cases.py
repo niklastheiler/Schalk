@@ -116,6 +116,14 @@ def service_period(c):
     ], status="Offen", delivery_end_date=datetime(2026, 10, 14, tzinfo=timezone.utc))
 
 
+def workshop(c):
+    """Car workshop: vehicle data (licence plate, model, year, mileage) as invoice note (BT-22)."""
+    return _invoice(c, DOMESTIC, [
+        {"title": "Inspektion", "quantity": 1, "unit": "Pauschale", "unit_price": 189.0, "tax_percent": 19.0},
+        {"title": "Motoröl 5W-30", "quantity": 4.5, "unit": "Liter", "unit_price": 14.9, "tax_percent": 19.0},
+    ], vehicle_plate="HH-AB 1234", vehicle_model="VW Golf VII 1.6 TDI", vehicle_year="2019", vehicle_mileage="123456")
+
+
 CASES = {
     "Standard_19_7_Rabatt_Gutschrift": standard,
     "Behoerde_Leitweg-ID": authority,
@@ -129,4 +137,5 @@ CASES = {
     "Viele_Positionen_gemischt": many_items,
     "Einheiten_und_Rundung": units_and_rounding,
     "Leistungszeitraum": service_period,
+    "Werkstatt_Fahrzeugdaten": workshop,
 }

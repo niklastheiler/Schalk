@@ -22,6 +22,7 @@ from src.utils.text import fmt_money
 from src.utils.tax import TAX_RATE_OPTIONS, has_zero_rate, vat_category, EXEMPTION_REQUIRED_MESSAGE
 from src.utils.archive import archive_file, file_sha256, is_pdf, verify_file
 from src.utils import paths
+from src.utils.vehicle import clean_vehicle, vehicle_of
 
 logger = logging.getLogger(__name__)
 
@@ -821,6 +822,10 @@ class DBController:
         # Added in version 1.3; only present when used, so the hashes of older invoices stay valid
         if invoice.delivery_end_date:
             payload["delivery_end_date"] = _iso(invoice.delivery_end_date)
+        # Added in version 1.5, likewise only when present
+        vehicle = vehicle_of(invoice)
+        if any(vehicle.values()):
+            payload["vehicle"] = [vehicle[field] for field in sorted(vehicle)]
         return json.dumps(payload, ensure_ascii=False, sort_keys=True)
 
     def _last_invoice_hash(self, session: Session, exclude_id: int) -> str:
@@ -885,8 +890,14 @@ class DBController:
             raise ValueError("Das Ende des Leistungszeitraums liegt vor seinem Beginn.")
         return end
 
+    @staticmethod
+    def _vehicle_columns(values: dict) -> dict:
+        """Vehicle fields for the columns of an invoice or quote (empty -> None). Raises ValueError."""
+        return {field: value or None for field, value in clean_vehicle(values).items()}
+
     def create_invoice(self, customer_id: int, invoice_date: datetime, delivery_date: datetime, items: list, user: str = None, **kwargs) -> int:
         items = self._normalize_items(items)
+        vehicle = self._vehicle_columns(kwargs)
         credit_amount = self._credit(kwargs)
         totals = calculate_totals(items, credit_amount)
         status = kwargs.get("status") or "Entwurf"
@@ -908,7 +919,8 @@ class DBController:
                 credit_amount=totals["credit_amount"],
                 credit_desc=kwargs.get("credit_desc", ""),
                 tax_exemption_reason=exemption_reason,
-                status="Entwurf"
+                status="Entwurf",
+                **vehicle,
             )
             session.add(invoice)
             session.flush()
@@ -940,6 +952,7 @@ class DBController:
 
     def update_invoice(self, invoice_id: int, customer_id: int, invoice_date: datetime, delivery_date: datetime, items: list, user: str = None, **kwargs):
         items = self._normalize_items(items)
+        vehicle = self._vehicle_columns(kwargs)
         credit_amount = self._credit(kwargs)
         totals = calculate_totals(items, credit_amount)
         exemption_reason = self._exemption_reason(items, kwargs.get("tax_exemption_reason"))
@@ -963,6 +976,8 @@ class DBController:
             invoice.gross_amount = totals["gross_amount"]
             invoice.credit_amount = totals["credit_amount"]
             invoice.credit_desc = kwargs.get("credit_desc", "")
+            for field, value in vehicle.items():
+                setattr(invoice, field, value)
             self._write_items(session, InvoiceItem, "invoice_id", invoice_id, items)
             self._log(session, "Invoice", invoice_id, "Updated", user)
 
@@ -1151,6 +1166,7 @@ class DBController:
                 customer_vat_id=original.customer_vat_id,
                 customer_email=original.customer_email,
                 customer_buyer_reference=original.customer_buyer_reference,
+                **{field: value or None for field, value in vehicle_of(original).items()},
             )
             session.add(storno)
             session.flush()
@@ -1255,8 +1271,10 @@ class DBController:
         prefix = f"A{datetime.now().year}-"
         return f"{prefix}{self._next_number(session, Quote.quote_number, prefix, len(prefix)):06d}"
 
-    def create_quote(self, customer_id: int, quote_date: datetime, items: list, user: str = None, tax_exemption_reason: str = None) -> int:
+    def create_quote(self, customer_id: int, quote_date: datetime, items: list, user: str = None, tax_exemption_reason: str = None,
+                     **kwargs) -> int:
         items = self._normalize_items(items)
+        vehicle = self._vehicle_columns(kwargs)
         totals = calculate_totals(items)
         exemption_reason = self._exemption_reason(items, tax_exemption_reason)
         with self.get_session() as session:
@@ -1267,7 +1285,8 @@ class DBController:
                 net_amount=totals["net_amount"],
                 tax_amount=totals["tax_amount"],
                 gross_amount=totals["gross_amount"],
-                tax_exemption_reason=exemption_reason
+                tax_exemption_reason=exemption_reason,
+                **vehicle,
             )
             session.add(quote)
             session.flush()
@@ -1287,7 +1306,7 @@ class DBController:
                   "unit_price": i.unit_price, "discount_percent": i.discount_percent, "tax_percent": i.tax_percent}
                  for i in quote.items]
         invoice_id = self.create_invoice(quote.customer_id, today, today, items, user,
-                                         tax_exemption_reason=quote.tax_exemption_reason)
+                                         tax_exemption_reason=quote.tax_exemption_reason, **vehicle_of(quote))
         self.log_actions("Quote", [quote_id], f"In Rechnung übernommen (Entwurf #{invoice_id})")
         if quote.status in ("Entwurf", "Versendet"):
             self.update_quote_status(quote_id, "Angenommen", user)
@@ -1305,6 +1324,7 @@ class DBController:
 
     def update_quote(self, quote_id: int, customer_id: int, quote_date: datetime, items: list, user: str = None, **kwargs):
         items = self._normalize_items(items)
+        vehicle = self._vehicle_columns(kwargs)
         totals = calculate_totals(items)
         exemption_reason = self._exemption_reason(items, kwargs.get("tax_exemption_reason"))
         with self.get_session() as session:
@@ -1318,6 +1338,8 @@ class DBController:
             quote.net_amount = totals["net_amount"]
             quote.tax_amount = totals["tax_amount"]
             quote.gross_amount = totals["gross_amount"]
+            for field, value in vehicle.items():
+                setattr(quote, field, value)
             self._write_items(session, QuoteItem, "quote_id", quote_id, items)
             self._log(session, "Quote", quote_id, "Updated", user)
             self._commit(session, quotes=[quote_id])
