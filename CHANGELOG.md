@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5
+
+- Fahrzeugdaten in Kundenrechnungen und Angeboten: Kennzeichen, Modell, Baujahr und Kilometerstand in einer Zeile über den Positionen
+- Die Fahrzeugdaten stehen im PDF über der Positionstabelle, in der E-Rechnung als Hinweis und im GoBD-Datenexport; sie werden mit der Rechnung festgeschrieben
+
 ## 1.4.9.1
 
 - Abhängigkeiten aktualisiert (Dependabot): Bump the python-packages group with 3 updates
