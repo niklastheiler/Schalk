@@ -10,7 +10,9 @@ from qfluentwidgets import (BodyLabel, ComboBox, EditableComboBox, LineEdit, Pri
 from src.controllers.db_controller import DBController, GoBDError, NO_ITEMS_MESSAGE
 from src.utils.calculations import calculate_totals, item_total
 from src.utils.signal_bus import SignalBus
-from src.utils.validation import contact_problems, german_postal_code_validator, postal_code_validator
+from src.utils.vehicle import MAX_LENGTH, VEHICLE_FIELDS, clean_vehicle, group_mileage, vehicle_of
+from src.utils.validation import (contact_problems, german_postal_code_validator, mileage_validator,
+                                  postal_code_validator, vehicle_year_validator)
 from src.utils.tax import (TAX_RATE_OPTIONS, EXEMPTION_REASON_PRESETS, EXEMPTION_REQUIRED_MESSAGE, format_rate,
                            has_zero_rate)
 from src.views.common import UnsavedChanges, fmt_money, make_scrollable, notify_error, use_classic_scrollbars
@@ -142,6 +144,9 @@ class DocumentEditor(UnsavedChanges, QWidget):
         self.vBoxLayout.addLayout(formLayout)
 
         self.vBoxLayout.addSpacing(16)
+        self._add_vehicle_row()
+
+        self.vBoxLayout.addSpacing(16)
         tableHeaderLayout = QHBoxLayout()
         tableHeaderLayout.addWidget(SubtitleLabel("Positionen"))
         tableHeaderLayout.addStretch(1)
@@ -178,6 +183,36 @@ class DocumentEditor(UnsavedChanges, QWidget):
         self.taxLabel = self._total_label()
         self.grossTotalLabel = self._total_label()
 
+    def _add_vehicle_row(self):
+        """Vehicle data in one row above the items: licence plate, model, year of manufacture, mileage (optional)."""
+        self.vBoxLayout.addWidget(SubtitleLabel("Fahrzeug"))
+        self.vBoxLayout.addSpacing(4)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        self.vehicleEdits = {}
+        for field, spec in VEHICLE_FIELDS.items():
+            column = QVBoxLayout()
+            column.setSpacing(4)
+            column.addWidget(BodyLabel(spec.label))
+            edit = LineEdit()
+            edit.setPlaceholderText(spec.placeholder)
+            edit.setMaxLength(MAX_LENGTH)
+            column.addWidget(edit)
+            row.addLayout(column, spec.width)
+            self.vehicleEdits[field] = edit
+        self.vehicleEdits["vehicle_year"].setValidator(vehicle_year_validator(self))
+        self.vehicleEdits["vehicle_mileage"].setValidator(mileage_validator(self))
+        self.vBoxLayout.addLayout(row)
+
+    def vehicle_values(self) -> dict:
+        return {field: edit.text() for field, edit in self.vehicleEdits.items()}
+
+    def _show_vehicle(self, document):
+        values = vehicle_of(document)
+        values["vehicle_mileage"] = group_mileage(values["vehicle_mileage"])
+        for field, edit in self.vehicleEdits.items():
+            edit.setText(values[field])
+
     def _line_edit(self, placeholder: str, form: QFormLayout) -> LineEdit:
         edit = LineEdit()
         edit.setPlaceholderText(placeholder)
@@ -200,7 +235,7 @@ class DocumentEditor(UnsavedChanges, QWidget):
     def credit_amount(self) -> float:
         return 0.0
 
-    def persist(self, customer_id: int, items: list, exemption_reason: str) -> int:
+    def persist(self, customer_id: int, items: list, exemption_reason: str, vehicle: dict) -> int:
         raise NotImplementedError
 
     def set_document_fields_enabled(self, enabled: bool):
@@ -290,7 +325,7 @@ class DocumentEditor(UnsavedChanges, QWidget):
         self.set_read_only(False)
         self.titleLabel.setText(self.NEW_TITLE)
         for edit in (self.customerSearch, self.companyEdit, self.nameEdit, self.addressEdit, self.postalCodeEdit,
-                     self.cityEdit):
+                     self.cityEdit, *self.vehicleEdits.values()):
             edit.clear()
         self.exemptionEdit.setText(SMALL_BUSINESS_REASON if self.db_controller.is_small_business() else "")
         self.table.setRowCount(0)
@@ -303,6 +338,7 @@ class DocumentEditor(UnsavedChanges, QWidget):
         if customer:
             self._fill_customer(customer)
         self.exemptionEdit.setText(document.tax_exemption_reason or "")
+        self._show_vehicle(document)
         self.table.setRowCount(0)
         for item in document.items:
             self.add_item_row(item)
@@ -314,7 +350,7 @@ class DocumentEditor(UnsavedChanges, QWidget):
         self.saveBtn.setVisible(not read_only)
         self.addItemBtn.setVisible(not read_only)
         for edit in (self.customerSearch, self.companyEdit, self.nameEdit, self.addressEdit, self.postalCodeEdit,
-                     self.cityEdit, self.exemptionEdit):
+                     self.cityEdit, self.exemptionEdit, *self.vehicleEdits.values()):
             edit.setEnabled(not read_only)
         self.set_document_fields_enabled(not read_only)
         for row in range(self.table.rowCount()):
@@ -437,6 +473,10 @@ class DocumentEditor(UnsavedChanges, QWidget):
         problems = contact_problems({"postal_code": self.postalCodeEdit.text()}, "des Kunden", self._customer_country())
         if problems:
             return problems[0]
+        try:
+            clean_vehicle(self.vehicle_values())
+        except ValueError as e:
+            return str(e)
         return None
 
     def _customer_country(self) -> str:
@@ -457,7 +497,7 @@ class DocumentEditor(UnsavedChanges, QWidget):
         exemption = self.exemptionEdit.text().strip() if has_zero_rate(items) else ""
         try:
             customer_id = self._save_customer()
-            saved_id = self.persist(customer_id, items, exemption)
+            saved_id = self.persist(customer_id, items, exemption, self.vehicle_values())
         except (GoBDError, ValueError) as e:
             notify_error(self, "Nicht gespeichert", str(e))
             return

@@ -55,6 +55,16 @@ def german_postal_code_validator(parent=None):
     return _validator(r"\d{0,5}", parent)
 
 
+def vehicle_year_validator(parent=None):
+    """Typing restriction for a year of manufacture: at most 4 digits."""
+    return _validator(r"\d{0,4}", parent)
+
+
+def mileage_validator(parent=None):
+    """Typing restriction for a mileage: digits with the thousands separators typed in Germany (123.456)."""
+    return _validator(r"[\d. ]{0,12}", parent)
+
+
 def postal_code_validator(parent=None):
     """Typing restriction for postal codes of any country: letters, digits, space and hyphen."""
     return _validator(_POSTAL_CODE_CHARS, parent)

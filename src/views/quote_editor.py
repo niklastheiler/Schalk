@@ -34,9 +34,9 @@ class QuoteEditor(DocumentEditor):
         else:
             self.titleLabel.setText(f"Angebot {quote.quote_number} bearbeiten")
 
-    def persist(self, customer_id: int, items: list, exemption_reason: str) -> int:
+    def persist(self, customer_id: int, items: list, exemption_reason: str, vehicle: dict) -> int:
         fields = dict(customer_id=customer_id, quote_date=_to_datetime(self.quoteDate), items=items,
-                      tax_exemption_reason=exemption_reason)
+                      tax_exemption_reason=exemption_reason, **vehicle)
         if self.current_id:
             self.db_controller.update_quote(quote_id=self.current_id, **fields)
             return self.current_id

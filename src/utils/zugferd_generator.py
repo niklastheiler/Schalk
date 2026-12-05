@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import List
 from drafthorse.models.document import Document
+from drafthorse.models.note import IncludedNote
 from drafthorse.models.accounting import ApplicableTradeTax, CategoryTradeTax, TradeAllowanceCharge
 from drafthorse.models.party import TaxRegistration
 from drafthorse.models.payment import PaymentMeans, PaymentTerms
@@ -15,6 +16,7 @@ from drafthorse.models.tradelines import AllowanceCharge, LineItem
 from src.utils.calculations import CENT, tax_breakdown, round_money
 from src.utils.text import payment_terms_text
 from src.utils.tax import vat_category
+from src.utils.vehicle import vehicle_text
 
 GUIDELINE_EN16931 = "urn:cen.eu:en16931:2017"
 GUIDELINE_XRECHNUNG = "urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0"
@@ -88,6 +90,13 @@ def build_cii_xml(invoice, db_controller, profile: str = "en16931") -> bytes:
     doc.header.id = invoice.invoice_number
     doc.header.type_code = "381" if is_storno else "380"
     doc.header.issue_date_time = _date(invoice.invoice_date)
+
+    # Vehicle data as invoice note (BT-22), so it also reaches the recipient's accounting with the e-invoice
+    vehicle = vehicle_text(invoice)
+    if vehicle:
+        note = IncludedNote()
+        note.content = vehicle
+        doc.header.notes.add(note)
 
     # Käuferreferenz (BT-10); mandatory for XRechnung, the Leitweg-ID for public authorities
     doc.trade.agreement.buyer_reference = buyer.get("buyer_reference") or (str(invoice.customer_id) if profile == "xrechnung" else None)

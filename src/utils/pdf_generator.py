@@ -30,6 +30,7 @@ from src.utils import paths
 from src.utils.calculations import tax_breakdown
 from src.utils.tax import format_rate
 from src.utils.text import fmt_money, fmt_number, fmt_price, payment_terms_text
+from src.utils.vehicle import vehicle_items
 
 FONT = "Inter"
 FONT_BOLD = "Inter-SemiBold"
@@ -365,6 +366,24 @@ class PDFGenerator:
             elements += [self._p(_markup(paragraph)), Spacer(1, 2.5 * mm)]
         return elements
 
+    def _vehicle(self, document) -> list:
+        """Vehicle data above the items (one row: licence plate, model, year, mileage); nothing if there is none."""
+        items = vehicle_items(document)
+        if not items:
+            return []
+        total = sum(spec.width for spec, _ in items)
+        widths = [CONTENT_WIDTH * spec.width / total for spec, _ in items]
+        table = Table([[self._p(_markup(spec.label), "label") for spec, _ in items],
+                       [self._p(_markup(value), "cell_bold") for _, value in items]], colWidths=widths)
+        table.setStyle(_table_style([
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("BACKGROUND", (0, 0), (-1, -1), NOTE_BACKGROUND),
+            ("LEFTPADDING", (0, 0), (-1, -1), 9), ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+            ("TOPPADDING", (0, 0), (-1, 0), 6), ("BOTTOMPADDING", (0, 0), (-1, 0), 0),
+            ("TOPPADDING", (0, 1), (-1, 1), 1), ("BOTTOMPADDING", (0, 1), (-1, 1), 7),
+        ]))
+        return [table, Spacer(1, 5 * mm)]
+
     def _items_table(self, items) -> Table:
         rows = [[self._p("Pos.", "head"), self._p("Bezeichnung", "head"), self._p("Menge", "head_right"),
                  self._p("Einzelpreis", "head_right"), self._p("USt.", "head_right"), self._p("Gesamt", "head_right")]]
@@ -479,7 +498,8 @@ class PDFGenerator:
         else:
             elements += self._text("Sehr geehrte Damen und Herren,",
                                    "vielen Dank für Ihren Auftrag. Wir berechnen Ihnen folgende Leistungen:")
-        elements += [Spacer(1, 1 * mm), self._items_table(invoice.items), Spacer(1, 4 * mm),
+        elements += [Spacer(1, 1 * mm)] + self._vehicle(invoice)
+        elements += [self._items_table(invoice.items), Spacer(1, 4 * mm),
                      self._totals(invoice.items, invoice.net_amount, invoice.gross_amount,
                                   invoice.credit_amount or 0.0, invoice.credit_desc),
                      Spacer(1, 7 * mm)]
@@ -512,7 +532,8 @@ class PDFGenerator:
         elements = self._title("Angebot", quote.quote_number)
         elements += self._text("Sehr geehrte Damen und Herren,",
                                "vielen Dank für Ihre Anfrage. Gerne bieten wir Ihnen folgende Leistungen an:")
-        elements += [Spacer(1, 1 * mm), self._items_table(quote.items), Spacer(1, 4 * mm),
+        elements += [Spacer(1, 1 * mm)] + self._vehicle(quote)
+        elements += [self._items_table(quote.items), Spacer(1, 4 * mm),
                      self._totals(quote.items, quote.net_amount, quote.gross_amount), Spacer(1, 7 * mm)]
         if quote.tax_exemption_reason:
             elements += [self._note(f"Hinweis: {quote.tax_exemption_reason}"), Spacer(1, 5 * mm)]

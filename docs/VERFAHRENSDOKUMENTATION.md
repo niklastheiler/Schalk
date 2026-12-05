@@ -19,7 +19,7 @@ am besten zusammen mit dem Steuerberater. Bei jeder neuen Schalk-Version prüfen
 ## 2. Anwenderdokumentation (Arbeitsabläufe)
 
 **Ausgangsrechnung**
-1. Entwurf anlegen (Kunde, Positionen, Steuersatz je Position, bei 0 % ein Befreiungsgrund). Entwürfe sind änderbar und löschbar
+1. Entwurf anlegen (Kunde, optional Fahrzeugdaten: Kennzeichen, Modell, Baujahr, Kilometerstand, Positionen, Steuersatz je Position, bei 0 % ein Befreiungsgrund). Entwürfe sind änderbar und löschbar
    und haben noch keine Rechnungsnummer.
 2. Status „Offen“ **schreibt fest**. Schalk prüft dabei die Pflichtangaben nach § 14 Abs. 4 UStG und die
    EN-16931-Regeln, vergibt die nächste lückenlose Nummer (`RE` + Jahr + Monat + laufende Nummer je Jahr), friert Verkäufer- und
