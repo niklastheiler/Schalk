@@ -44,7 +44,16 @@ class Customer(Base):
     def display_name(self) -> str:
         return self.company_name or f"{self.first_name or ''} {self.last_name or ''}".strip()
 
-class Invoice(Base):
+
+class VehicleColumns:
+    """Vehicle data (workshops) of invoices and quotes; the fields are described in src/utils/vehicle.py."""
+    vehicle_plate = Column(String)
+    vehicle_model = Column(String)
+    vehicle_year = Column(String)
+    vehicle_mileage = Column(String)
+
+
+class Invoice(VehicleColumns, Base):
     __tablename__ = 'invoices'
     __table_args__ = (Index('ix_invoices_date', 'invoice_date'), Index('ix_invoices_customer', 'customer_id'),
                       # the hash chain is built and checked in this order
@@ -91,11 +100,6 @@ class Invoice(Base):
     # Archived PDF/A-3 (ZUGFeRD) exactly as issued
     pdf_path = Column(String)
     pdf_hash = Column(String)
-    # Vehicle data (workshops), see src/utils/vehicle.py; part of the sealed invoice
-    vehicle_plate = Column(String)
-    vehicle_model = Column(String)
-    vehicle_year = Column(String)
-    vehicle_mileage = Column(String)
 
     # Not loaded for the list cache; DBController.get_invoice() loads them for one document
     customer = relationship("Customer")
@@ -116,7 +120,7 @@ class InvoiceItem(Base):
 
     invoice = relationship("Invoice", back_populates="items")
 
-class Quote(Base):
+class Quote(VehicleColumns, Base):
     __tablename__ = 'quotes'
     id = Column(Integer, primary_key=True, autoincrement=True)
     quote_number = Column(String, unique=True, nullable=False)
@@ -129,11 +133,6 @@ class Quote(Base):
     tax_exemption_reason = Column(String)
     created_at = Column(DateTime, default=_utcnow)
     archived_at = Column(DateTime)
-    # Vehicle data (workshops), see src/utils/vehicle.py
-    vehicle_plate = Column(String)
-    vehicle_model = Column(String)
-    vehicle_year = Column(String)
-    vehicle_mileage = Column(String)
 
     customer = relationship("Customer")
     items = relationship("QuoteItem", back_populates="quote", cascade="all, delete-orphan", order_by="QuoteItem.id")

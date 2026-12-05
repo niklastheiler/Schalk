@@ -110,7 +110,7 @@ class InvoiceEditor(DocumentEditor):
         else:
             self.titleLabel.setText("Rechnungsentwurf bearbeiten")
 
-    def persist(self, customer_id: int, items: list, exemption_reason: str) -> int:
+    def persist(self, customer_id: int, items: list, exemption_reason: str, vehicle: dict) -> int:
         credit = self.credit_amount()
         fields = dict(
             customer_id=customer_id,
@@ -121,7 +121,7 @@ class InvoiceEditor(DocumentEditor):
             credit_amount=credit,
             credit_desc=self.creditDescEdit.text().strip() if credit > 0 else "",
             tax_exemption_reason=exemption_reason,
-            **self.vehicle_values(),
+            **vehicle,
         )
         if self.current_id:
             self.db_controller.update_invoice(invoice_id=self.current_id, **fields)

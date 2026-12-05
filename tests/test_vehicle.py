@@ -1,22 +1,13 @@
 """Vehicle data (licence plate, model, year, mileage) on invoices and quotes."""
 from datetime import datetime, timezone
 import pytest
-from pypdf import PdfReader
+from test_invoices import _customer, _pdf_text
 from src.utils.vehicle import clean_vehicle, format_mileage, vehicle_text
 
 DAY = datetime(2026, 11, 2, tzinfo=timezone.utc)
 ITEMS = [{"title": "Inspektion", "quantity": 1, "unit_price": 189.0, "tax_percent": 19.0}]
 VEHICLE = dict(vehicle_plate="hh-ab 1234", vehicle_model="VW Golf VII 1.6 TDI", vehicle_year="2019",
                vehicle_mileage="123.456 km")
-
-
-def _customer(c):
-    return c.add_customer(company_name="Kunde AG", address="Weg 2", postal_code="20095", city="Hamburg",
-                          email="buchhaltung@kunde.de")
-
-
-def _pdf_text(path) -> str:
-    return " ".join((page.extract_text() or "") for page in PdfReader(path).pages)
 
 
 def test_values_are_cleaned_and_checked():
@@ -47,11 +38,15 @@ def test_invoice_keeps_and_seals_the_vehicle(controller, seller):
     assert any("verändert" in p for p in c.verify_integrity(check_files=False))
 
 
-def test_invoices_without_vehicle_keep_their_hash(controller, seller):
+def test_hash_payload_holds_only_filled_fields(controller, seller):
+    """Invoices without vehicle keep their hash; a vehicle field added later changes no sealed payload."""
     import json
     c = controller
-    invoice = c.get_invoice(c.create_invoice(_customer(c), DAY, DAY, ITEMS, status="Offen"))
-    assert "vehicle" not in json.loads(c._invoice_hash_payload(invoice, invoice.items))
+    plain = c.get_invoice(c.create_invoice(_customer(c), DAY, DAY, ITEMS, status="Offen"))
+    assert "vehicle" not in json.loads(c._invoice_hash_payload(plain, plain.items))
+    with_plate = c.get_invoice(c.create_invoice(_customer(c), DAY, DAY, ITEMS, status="Offen",
+                                                vehicle_plate="HH-AB 1234"))
+    assert json.loads(c._invoice_hash_payload(with_plate, with_plate.items))["vehicle"] == {"vehicle_plate": "HH-AB 1234"}
 
 
 def test_storno_and_quote_carry_the_vehicle(controller, seller):
@@ -82,22 +77,20 @@ def test_pdfs_show_the_vehicle(controller, seller, tmp_path):
     quote_path = tmp_path / "angebot.pdf"
     PDFGenerator(c).generate_quote_pdf(c.get_quote(c.create_quote(customer_id, DAY, ITEMS, **VEHICLE)), str(quote_path))
     assert "HH-AB 1234" in _pdf_text(quote_path)
-    # Without vehicle data no empty box
-    plain = c.get_invoice(c.create_invoice(customer_id, DAY, DAY, ITEMS, status="Offen"))
+    # Without vehicle data no empty box (a draft preview is enough)
+    plain = c.get_invoice(c.create_invoice(customer_id, DAY, DAY, ITEMS))
     assert "Kennzeichen" not in _pdf_text(build_invoice_pdf(c, plain))
 
 
 def test_einvoice_carries_the_vehicle_as_note(controller, seller):
-    from src.utils.einvoice_validation import validate_en16931, validate_xrechnung
+    """The official rules check the note in the compliance case Werkstatt_Fahrzeugdaten (einvoice_cases.py)."""
     from src.utils.zugferd_generator import build_cii_xml
     c = controller
     invoice = c.get_invoice(c.create_invoice(_customer(c), DAY, DAY, ITEMS, status="Offen", **VEHICLE))
     assert vehicle_text(invoice) == ("Fahrzeug: Kennzeichen HH-AB 1234, Modell VW Golf VII 1.6 TDI, Baujahr 2019, "
                                      "Kilometerstand 123.456 km")
-    xml = build_cii_xml(invoice, c, "en16931")
-    assert vehicle_text(invoice).encode() in xml
-    assert validate_en16931(xml) == []
-    assert validate_xrechnung(build_cii_xml(invoice, c, "xrechnung")) == []
+    for profile in ("en16931", "xrechnung"):
+        assert vehicle_text(invoice).encode() in build_cii_xml(invoice, c, profile)
 
 
 def test_editor_row_saves_loads_and_locks(window, controller, qapp):

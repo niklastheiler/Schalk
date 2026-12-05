@@ -1,7 +1,7 @@
 """Shared editor for documents with line items (invoices and quotes)."""
 from typing import Optional
-from PySide6.QtCore import QLocale, QRegularExpression, QStringListModel, Qt, Signal
-from PySide6.QtGui import QDoubleValidator, QRegularExpressionValidator
+from PySide6.QtCore import QLocale, QStringListModel, Qt, Signal
+from PySide6.QtGui import QDoubleValidator
 from PySide6.QtWidgets import QAbstractItemView, QCompleter, QFormLayout, QHBoxLayout, QHeaderView, QVBoxLayout, QWidget
 from qfluentwidgets import FluentIcon as FIF
 from qfluentwidgets.components.widgets.line_edit import CompleterMenu, LineEditButton
@@ -10,8 +10,9 @@ from qfluentwidgets import (BodyLabel, ComboBox, EditableComboBox, LineEdit, Pri
 from src.controllers.db_controller import DBController, GoBDError, NO_ITEMS_MESSAGE
 from src.utils.calculations import calculate_totals, item_total
 from src.utils.signal_bus import SignalBus
-from src.utils.vehicle import VEHICLE_FIELDS, clean_vehicle, vehicle_of
-from src.utils.validation import contact_problems, german_postal_code_validator, postal_code_validator
+from src.utils.vehicle import MAX_LENGTH, VEHICLE_FIELDS, clean_vehicle, group_mileage, vehicle_of
+from src.utils.validation import (contact_problems, german_postal_code_validator, mileage_validator,
+                                  postal_code_validator, vehicle_year_validator)
 from src.utils.tax import (TAX_RATE_OPTIONS, EXEMPTION_REASON_PRESETS, EXEMPTION_REQUIRED_MESSAGE, format_rate,
                            has_zero_rate)
 from src.views.common import UnsavedChanges, fmt_money, make_scrollable, notify_error, use_classic_scrollbars
@@ -182,14 +183,6 @@ class DocumentEditor(UnsavedChanges, QWidget):
         self.taxLabel = self._total_label()
         self.grossTotalLabel = self._total_label()
 
-    # Field -> (placeholder, share of the row width)
-    VEHICLE_INPUTS = {
-        "vehicle_plate": ("z. B. HH-AB 1234", 2),
-        "vehicle_model": ("z. B. VW Golf VII 1.6 TDI", 4),
-        "vehicle_year": ("z. B. 2019", 1),
-        "vehicle_mileage": ("z. B. 123.456", 2),
-    }
-
     def _add_vehicle_row(self):
         """Vehicle data in one row above the items: licence plate, model, year of manufacture, mileage (optional)."""
         self.vBoxLayout.addWidget(SubtitleLabel("Fahrzeug"))
@@ -197,22 +190,18 @@ class DocumentEditor(UnsavedChanges, QWidget):
         row = QHBoxLayout()
         row.setSpacing(12)
         self.vehicleEdits = {}
-        for field, label in VEHICLE_FIELDS.items():
-            placeholder, stretch = self.VEHICLE_INPUTS[field]
+        for field, spec in VEHICLE_FIELDS.items():
             column = QVBoxLayout()
             column.setSpacing(4)
-            column.addWidget(BodyLabel(label))
+            column.addWidget(BodyLabel(spec.label))
             edit = LineEdit()
-            edit.setPlaceholderText(placeholder)
-            edit.setMaxLength(60)
+            edit.setPlaceholderText(spec.placeholder)
+            edit.setMaxLength(MAX_LENGTH)
             column.addWidget(edit)
-            row.addLayout(column, stretch)
+            row.addLayout(column, spec.width)
             self.vehicleEdits[field] = edit
-        self.vehicleEdits["vehicle_year"].setValidator(
-            QRegularExpressionValidator(QRegularExpression(r"\d{0,4}"), self))
-        # Digits with thousands separators as typed in Germany ("123.456")
-        self.vehicleEdits["vehicle_mileage"].setValidator(
-            QRegularExpressionValidator(QRegularExpression(r"[\d. ]{0,12}"), self))
+        self.vehicleEdits["vehicle_year"].setValidator(vehicle_year_validator(self))
+        self.vehicleEdits["vehicle_mileage"].setValidator(mileage_validator(self))
         self.vBoxLayout.addLayout(row)
 
     def vehicle_values(self) -> dict:
@@ -220,8 +209,7 @@ class DocumentEditor(UnsavedChanges, QWidget):
 
     def _show_vehicle(self, document):
         values = vehicle_of(document)
-        if values["vehicle_mileage"].isdigit():
-            values["vehicle_mileage"] = f"{int(values['vehicle_mileage']):,}".replace(",", ".")
+        values["vehicle_mileage"] = group_mileage(values["vehicle_mileage"])
         for field, edit in self.vehicleEdits.items():
             edit.setText(values[field])
 
@@ -247,7 +235,7 @@ class DocumentEditor(UnsavedChanges, QWidget):
     def credit_amount(self) -> float:
         return 0.0
 
-    def persist(self, customer_id: int, items: list, exemption_reason: str) -> int:
+    def persist(self, customer_id: int, items: list, exemption_reason: str, vehicle: dict) -> int:
         raise NotImplementedError
 
     def set_document_fields_enabled(self, enabled: bool):
@@ -509,7 +497,7 @@ class DocumentEditor(UnsavedChanges, QWidget):
         exemption = self.exemptionEdit.text().strip() if has_zero_rate(items) else ""
         try:
             customer_id = self._save_customer()
-            saved_id = self.persist(customer_id, items, exemption)
+            saved_id = self.persist(customer_id, items, exemption, self.vehicle_values())
         except (GoBDError, ValueError) as e:
             notify_error(self, "Nicht gespeichert", str(e))
             return

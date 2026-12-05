@@ -371,10 +371,9 @@ class PDFGenerator:
         items = vehicle_items(document)
         if not items:
             return []
-        weights = {"Kennzeichen": 2, "Modell": 4, "Baujahr": 1.4, "Kilometerstand": 2}
-        total = sum(weights[label] for label, _ in items)
-        widths = [CONTENT_WIDTH * weights[label] / total for label, _ in items]
-        table = Table([[self._p(_markup(label), "label") for label, _ in items],
+        total = sum(spec.width for spec, _ in items)
+        widths = [CONTENT_WIDTH * spec.width / total for spec, _ in items]
+        table = Table([[self._p(_markup(spec.label), "label") for spec, _ in items],
                        [self._p(_markup(value), "cell_bold") for _, value in items]], colWidths=widths)
         table.setStyle(_table_style([
             ("VALIGN", (0, 0), (-1, -1), "TOP"),
