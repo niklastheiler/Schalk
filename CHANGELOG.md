@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.0.1
+
+- Abhängigkeiten aktualisiert (Dependabot): Bump the python-packages group with 3 updates
+- Abhängigkeiten aktualisiert (Dependabot): Bump the pyside6 group with 4 updates
+
 ## 1.5
 
 - Fahrzeugdaten in Kundenrechnungen und Angeboten: Kennzeichen, Modell, Baujahr und Kilometerstand in einer Zeile über den Positionen
