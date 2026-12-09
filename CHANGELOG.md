@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.1
+
+- Fahrzeugdaten: Kennzeichen, Typ/Modell, Fahrzeug-Ident-Nr., Zulassungsdatum und Versicherungsnummer (Baujahr und Kilometerstand entfallen)
+- Tabellen mit weißer Fläche, hellen Linien und dünnem Rahmen
+
 ## 1.5.0.1
 
 - Abhängigkeiten aktualisiert (Dependabot): Bump the python-packages group with 3 updates
