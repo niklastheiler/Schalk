@@ -10,9 +10,9 @@ from qfluentwidgets import (BodyLabel, ComboBox, EditableComboBox, LineEdit, Pri
 from src.controllers.db_controller import DBController, GoBDError, NO_ITEMS_MESSAGE
 from src.utils.calculations import calculate_totals, item_total
 from src.utils.signal_bus import SignalBus
-from src.utils.vehicle import MAX_LENGTH, VEHICLE_FIELDS, clean_vehicle, group_mileage, vehicle_of
-from src.utils.validation import (contact_problems, german_postal_code_validator, mileage_validator,
-                                  postal_code_validator, vehicle_year_validator)
+from src.utils.vehicle import MAX_LENGTH, VEHICLE_FIELDS, clean_vehicle, vehicle_of
+from src.utils.validation import (contact_problems, date_text_validator, german_postal_code_validator,
+                                  postal_code_validator, vin_validator)
 from src.utils.tax import (TAX_RATE_OPTIONS, EXEMPTION_REASON_PRESETS, EXEMPTION_REQUIRED_MESSAGE, format_rate,
                            has_zero_rate)
 from src.views.common import UnsavedChanges, fmt_money, make_scrollable, notify_error, use_classic_scrollbars
@@ -184,7 +184,7 @@ class DocumentEditor(UnsavedChanges, QWidget):
         self.grossTotalLabel = self._total_label()
 
     def _add_vehicle_row(self):
-        """Vehicle data in one row above the items: licence plate, model, year of manufacture, mileage (optional)."""
+        """Vehicle data in one row above the items (all optional), see src/utils/vehicle.py."""
         self.vBoxLayout.addWidget(SubtitleLabel("Fahrzeug"))
         self.vBoxLayout.addSpacing(4)
         row = QHBoxLayout()
@@ -200,8 +200,8 @@ class DocumentEditor(UnsavedChanges, QWidget):
             column.addWidget(edit)
             row.addLayout(column, spec.width)
             self.vehicleEdits[field] = edit
-        self.vehicleEdits["vehicle_year"].setValidator(vehicle_year_validator(self))
-        self.vehicleEdits["vehicle_mileage"].setValidator(mileage_validator(self))
+        self.vehicleEdits["vehicle_vin"].setValidator(vin_validator(self))
+        self.vehicleEdits["vehicle_registration"].setValidator(date_text_validator(self))
         self.vBoxLayout.addLayout(row)
 
     def vehicle_values(self) -> dict:
@@ -209,7 +209,6 @@ class DocumentEditor(UnsavedChanges, QWidget):
 
     def _show_vehicle(self, document):
         values = vehicle_of(document)
-        values["vehicle_mileage"] = group_mileage(values["vehicle_mileage"])
         for field, edit in self.vehicleEdits.items():
             edit.setText(values[field])
 

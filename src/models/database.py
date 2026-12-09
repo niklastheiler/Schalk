@@ -49,6 +49,10 @@ class VehicleColumns:
     """Vehicle data (workshops) of invoices and quotes; the fields are described in src/utils/vehicle.py."""
     vehicle_plate = Column(String)
     vehicle_model = Column(String)
+    vehicle_vin = Column(String)
+    vehicle_registration = Column(String)
+    vehicle_insurance = Column(String)
+    # Only entered in version 1.5 (vehicle.LEGACY_VEHICLE_FIELDS); kept for the invoices sealed with them
     vehicle_year = Column(String)
     vehicle_mileage = Column(String)
 
