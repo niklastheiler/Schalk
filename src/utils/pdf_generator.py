@@ -366,22 +366,35 @@ class PDFGenerator:
             elements += [self._p(_markup(paragraph)), Spacer(1, 2.5 * mm)]
         return elements
 
+    VEHICLE_COLUMNS = 3
+
     def _vehicle(self, document) -> list:
-        """Vehicle data above the items (one row: licence plate, model, year, mileage); nothing if there is none."""
+        """
+        Vehicle data above the items, three fields per row (label above value), so even a 17 character
+        identification number fits without breaking; nothing if there is none.
+        """
         items = vehicle_items(document)
         if not items:
             return []
-        total = sum(spec.width for spec, _ in items)
-        widths = [CONTENT_WIDTH * spec.width / total for spec, _ in items]
-        table = Table([[self._p(_markup(spec.label), "label") for spec, _ in items],
-                       [self._p(_markup(value), "cell_bold") for _, value in items]], colWidths=widths)
+        n = self.VEHICLE_COLUMNS
+        rows, style = [], []
+        for start in range(0, len(items), n):
+            chunk = items[start:start + n]
+            padding = [""] * (n - len(chunk))
+            label_row = len(rows)
+            rows.append([self._p(_markup(spec.label), "label") for spec, _ in chunk] + padding)
+            rows.append([self._p(_markup(value), "cell_bold") for _, value in chunk] + padding)
+            style += [("TOPPADDING", (0, label_row), (-1, label_row), 6 if start == 0 else 4),
+                      ("BOTTOMPADDING", (0, label_row), (-1, label_row), 0),
+                      ("TOPPADDING", (0, label_row + 1), (-1, label_row + 1), 1),
+                      ("BOTTOMPADDING", (0, label_row + 1), (-1, label_row + 1), 3)]
+        style.append(("BOTTOMPADDING", (0, -1), (-1, -1), 7))
+        table = Table(rows, colWidths=[CONTENT_WIDTH / n] * n)
         table.setStyle(_table_style([
             ("VALIGN", (0, 0), (-1, -1), "TOP"),
             ("BACKGROUND", (0, 0), (-1, -1), NOTE_BACKGROUND),
             ("LEFTPADDING", (0, 0), (-1, -1), 9), ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-            ("TOPPADDING", (0, 0), (-1, 0), 6), ("BOTTOMPADDING", (0, 0), (-1, 0), 0),
-            ("TOPPADDING", (0, 1), (-1, 1), 1), ("BOTTOMPADDING", (0, 1), (-1, 1), 7),
-        ]))
+        ] + style))
         return [table, Spacer(1, 5 * mm)]
 
     def _items_table(self, items) -> Table:

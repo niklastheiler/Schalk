@@ -55,14 +55,14 @@ def german_postal_code_validator(parent=None):
     return _validator(r"\d{0,5}", parent)
 
 
-def vehicle_year_validator(parent=None):
-    """Typing restriction for a year of manufacture: at most 4 digits."""
-    return _validator(r"\d{0,4}", parent)
+def vin_validator(parent=None):
+    """Typing restriction for a vehicle identification number: letters and digits (17, spaces are removed)."""
+    return _validator(r"[A-Za-z0-9 ]{0,20}", parent)
 
 
-def mileage_validator(parent=None):
-    """Typing restriction for a mileage: digits with the thousands separators typed in Germany (123.456)."""
-    return _validator(r"[\d. ]{0,12}", parent)
+def date_text_validator(parent=None):
+    """Typing restriction for a date typed as TT.MM.JJJJ."""
+    return _validator(r"[\d.]{0,10}", parent)
 
 
 def postal_code_validator(parent=None):

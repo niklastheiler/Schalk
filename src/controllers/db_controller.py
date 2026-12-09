@@ -22,7 +22,7 @@ from src.utils.text import fmt_money
 from src.utils.tax import TAX_RATE_OPTIONS, has_zero_rate, vat_category, EXEMPTION_REQUIRED_MESSAGE
 from src.utils.archive import archive_file, file_sha256, is_pdf, verify_file
 from src.utils import paths
-from src.utils.vehicle import VEHICLE_FIELDS, clean_vehicle, vehicle_of
+from src.utils.vehicle import LEGACY_VEHICLE_FIELDS, VEHICLE_FIELDS, clean_vehicle, sealed_vehicle, vehicle_of
 
 logger = logging.getLogger(__name__)
 
@@ -824,7 +824,7 @@ class DBController:
             payload["delivery_end_date"] = _iso(invoice.delivery_end_date)
         # Added in version 1.5, likewise only when present: only the filled fields under their names, so
         # invoices sealed before keep their hash, also when a vehicle field is added later
-        vehicle = {field: value for field, value in vehicle_of(invoice).items() if value}
+        vehicle = sealed_vehicle(invoice)
         if vehicle:
             payload["vehicle"] = vehicle
         return json.dumps(payload, ensure_ascii=False, sort_keys=True)
@@ -1167,7 +1167,7 @@ class DBController:
                 customer_vat_id=original.customer_vat_id,
                 customer_email=original.customer_email,
                 customer_buyer_reference=original.customer_buyer_reference,
-                **{field: getattr(original, field) for field in VEHICLE_FIELDS},
+                **{field: getattr(original, field) for field in (*VEHICLE_FIELDS, *LEGACY_VEHICLE_FIELDS)},
             )
             session.add(storno)
             session.flush()

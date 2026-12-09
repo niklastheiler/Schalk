@@ -78,19 +78,26 @@ def style_scrollbars(area: QAbstractScrollArea):
 
 
 # Lines between table cells: fine, but clearly visible on the light background
-GRID_COLOR = "#C8C8C8"
+GRID_COLOR = "#E1E4E8"          # between rows
+GRID_COLUMN_COLOR = "#EDEFF2"   # between columns, lighter
+GRID_FRAME_COLOR = "#D3D7DC"    # around the rows
+GRID_SURFACE_COLOR = "#FFFFFF"
 
 
 class GridTableView(TableView):
     """
-    Table with fine lines between the cells, so rows and columns are easy to follow. Drawn over the cells
-    by the table itself: a style sheet or style of its own would interfere with the one of the UI library.
+    Table on a white surface with fine lines: clear lines between the rows, lighter ones between the columns and
+    a thin frame around the rows. Drawn by the table itself: a style sheet or style of its own would interfere
+    with the one of the UI library.
     """
 
     def __init__(self, parent=None):
         super().__init__(parent)
         _flat_cells(self.delegate)
-        self._grid_pen = QPen(QColor(GRID_COLOR), 0) # width 0: cosmetic, one screen pixel
+        # Width 0: cosmetic pens, exactly one screen pixel at every display scaling (125 % would give 1 or 2)
+        self._row_pen = QPen(QColor(GRID_COLOR), 0)
+        self._column_pen = QPen(QColor(GRID_COLUMN_COLOR), 0)
+        self._frame_pen = QPen(QColor(GRID_FRAME_COLOR), 0)
         # One even fill: the lines separate the rows, stripes are not needed (colours mark state and selection)
         self.setAlternatingRowColors(False)
 
@@ -101,32 +108,50 @@ class GridTableView(TableView):
     def showGrid(self) -> bool:
         return True
 
-    def paintEvent(self, event):
-        super().paintEvent(event)
-        painter = QPainter(self.viewport())
-        # Exactly one screen pixel wide at every display scaling (125 % would otherwise give 1 or 2 pixels)
-        painter.setPen(self._grid_pen)
-        painter.setRenderHint(QPainter.Antialiasing, False)
+    def _body(self):
+        """(rows, columns, right edge, bottom edge) of the rows in viewport coordinates; None without rows."""
         model = self.model()
         rows = model.rowCount() if model else 0
         columns = model.columnCount() if model else 0
         if not rows or not columns:
-            painter.end()
-            return
+            return None
         header = self.horizontalHeader()
-        right = min(self.viewport().width(), header.sectionViewportPosition(columns - 1) + header.sectionSize(columns - 1))
-        last = self.rowViewportPosition(rows - 1) + self.rowHeight(rows - 1)
-        bottom = min(self.viewport().height(), last)
-        for row in range(rows):
-            y = self.rowViewportPosition(row) + self.rowHeight(row) - 1
-            if 0 <= y <= bottom:
-                painter.drawLine(0, y, right, y)
+        right = min(self.viewport().width() - 1,
+                    header.sectionViewportPosition(columns - 1) + header.sectionSize(columns - 1) - 1)
+        bottom = min(self.viewport().height() - 1, self.rowViewportPosition(rows - 1) + self.rowHeight(rows - 1) - 1)
+        return rows, columns, right, bottom
+
+    def paintEvent(self, event):
+        body = self._body()
+        if body:
+            # White surface under the rows; hover, selection and row colours are drawn on top of it
+            painter = QPainter(self.viewport())
+            painter.fillRect(0, 0, body[2] + 1, body[3] + 1, QColor(GRID_SURFACE_COLOR))
+            painter.end()
+        super().paintEvent(event)
+        if not body:
+            return
+        rows, columns, right, bottom = body
+        painter = QPainter(self.viewport())
+        painter.setRenderHint(QPainter.Antialiasing, False)
+        header = self.horizontalHeader()
+        painter.setPen(self._column_pen)
         for column in range(columns - 1):
             if self.isColumnHidden(column):
                 continue
             x = header.sectionViewportPosition(column) + header.sectionSize(column) - 1
-            if 0 <= x <= right:
+            if 0 <= x < right:
                 painter.drawLine(x, 0, x, bottom)
+        painter.setPen(self._row_pen)
+        for row in range(rows - 1):
+            y = self.rowViewportPosition(row) + self.rowHeight(row) - 1
+            if 0 <= y < bottom:
+                painter.drawLine(0, y, right, y)
+        # Frame: left, right and bottom (the header closes it at the top)
+        painter.setPen(self._frame_pen)
+        painter.drawLine(0, 0, 0, bottom)
+        painter.drawLine(right, 0, right, bottom)
+        painter.drawLine(0, bottom, right, bottom)
         painter.end()
 
 
