@@ -1,4 +1,9 @@
+import multiprocessing
 import sys
+
+# The process that checks e-invoices (src/utils/validation_service.py) is this EXE started again: it must run its
+# task and nothing else
+multiprocessing.freeze_support()
 
 if sys.version_info < (3, 15):
     sys.exit("Schalk benötigt Python 3.15.")
@@ -26,7 +31,6 @@ if __name__ == '__main__' and "--selbsttest" in sys.argv:
         sys.exit(1)
     sys.exit(run())
 
-from src.main import main
-
 if __name__ == '__main__':
+    from src.main import main
     sys.exit(main())

@@ -363,8 +363,21 @@ def test_tax_number_is_formatted_while_typing(window, qapp):
 
 
 def test_backup_reminder_waits_until_the_window_is_on_screen(window, qapp, monkeypatch):
+    import time
     shown = []
     monkeypatch.setattr(window, "remind_of_backup", lambda: shown.append(True))
+    # Not while the tabs are still being built and the document libraries loaded
+    window._settled = False
+    window._build_timer.stop()
+    window.remind_of_backup_when_ready(attempts=0)  # no retry, so the steps below stay apart
+    qapp.processEvents()
+    assert shown == []
+    window._build_next_page()
+    end = time.monotonic() + 10
+    while not window._settled and time.monotonic() < end:
+        qapp.processEvents()
+        time.sleep(0.005)
+    assert window._settled
     window.hide()
     window.remind_of_backup_when_ready(attempts=1)
     qapp.processEvents()

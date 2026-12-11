@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7
+
+- Noch schnellerer Programmstart: die Startseite erscheint sofort, die übrigen Reiter werden danach in der Reihenfolge der Seitenleiste vorbereitet
+- E-Rechnungen werden in einem eigenen Prüfprozess geprüft: die Prüfregeln sind gleich nach dem Start bereit und das Fenster bleibt beim Prüfen bedienbar
+- Behoben: Nach einem Update konnte das Fenster beim Start grau und ohne Backup-Erinnerung erscheinen
+
 ## 1.6
 
 - Flüssige Übergänge beim Wechsel der Reiter und Ansichten (gleichmäßig 60 Bilder pro Sekunde)

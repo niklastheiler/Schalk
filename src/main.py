@@ -8,7 +8,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 from src.controllers.db_controller import DBController
 from src.models.database import DatabaseManager, KeyMissingError, WrongPasswordError
-from src.utils import paths
+from src.utils import paths, validation_service
 from src.utils.app_logging import install_excepthook, setup_logging
 from src.utils.signal_bus import SignalBus
 from src.utils.translations import install_german_translations
@@ -75,10 +75,10 @@ def open_database():
 
 def _validate_with_wait_cursor(db_controller, invoice):
     """
-    EN 16931 check before an invoice is sealed. The rules are compiled on first use (a few seconds); meanwhile
-    the wait cursor shows that Schalk is working. They are no longer preloaded on a worker thread at the start:
-    Saxon holds the Python interpreter lock while compiling, which froze the window right after the start
-    (after an update long enough for Windows to grey it out as "not responding").
+    EN 16931 check before an invoice is sealed. The rules are compiled in the service process right after the
+    start (validation_service); a check shortly after the start may still wait for that, meanwhile the wait cursor
+    shows that Schalk is working. (Not on a worker thread of this process: Saxon holds the Python interpreter lock
+    while compiling, which froze the window right after the start.)
     """
     QApplication.setOverrideCursor(Qt.WaitCursor)
     try:
@@ -134,6 +134,8 @@ def main():
     from src.views.main_window import MainWindow
     window = MainWindow(db_controller)
     window.showMaximized()
+    # The rules for the e-invoice checks are compiled in a process of their own (the window stays free)
+    QTimer.singleShot(0, validation_service.start)
     window.check_integrity_on_startup()
     window.updates.start()
     QTimer.singleShot(1000, window, window.remind_of_backup_when_ready)
@@ -145,5 +147,6 @@ def main():
         lock.unlock()
         return 0
     exit_code = app.exec()
+    validation_service.stop()
     lock.unlock()
     return exit_code

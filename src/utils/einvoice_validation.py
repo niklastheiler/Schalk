@@ -12,6 +12,7 @@ from typing import List
 import facturx
 from lxml import etree
 from saxonche import PySaxonProcessor
+from src.utils import validation_service
 from src.utils.einvoice_messages import german_message
 
 _FACTURX_XSLT = os.path.join(os.path.dirname(facturx.__file__), "xsd_and_schematron", "facturx-en16931", "FACTUR-X_EN16931.xslt")
@@ -20,6 +21,8 @@ _CEN_XSLT = os.path.join(_RESOURCES, "en16931", "EN16931-CII-validation.xslt")
 _XRECHNUNG_XSLT = os.path.join(_RESOURCES, "xrechnung", "XRechnung-CII-validation.xslt")
 _SVRL = "{http://purl.oclc.org/dsdl/svrl}"
 _LOCK = threading.Lock()
+# All rule sets; the service process compiles them right after the start (see validation_service)
+STYLESHEETS = (_FACTURX_XSLT, _CEN_XSLT, _XRECHNUNG_XSLT)
 
 
 @lru_cache(maxsize=1)
@@ -33,7 +36,16 @@ def _executable(stylesheet: str):
 
 
 def _run_schematron(stylesheet: str, xml: bytes) -> List[str]:
-    """Returns the violated rules (fatal assertions) as German messages; empty list = valid."""
+    """
+    Returns the violated rules (fatal assertions) as German messages; empty list = valid. Checked by the service
+    process if it runs (the window stays free), otherwise here.
+    """
+    problems = validation_service.run(stylesheet, xml)
+    return problems if problems is not None else run_schematron_here(stylesheet, xml)
+
+
+def run_schematron_here(stylesheet: str, xml: bytes) -> List[str]:
+    """The check in this process (Saxon holds the interpreter lock meanwhile)."""
     with _LOCK:
         node = _processor().parse_xml(xml_text=xml.decode("utf-8"))
         report = _executable(stylesheet).transform_to_string(xdm_node=node)
