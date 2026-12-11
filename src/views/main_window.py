@@ -1,3 +1,4 @@
+import functools
 import weakref
 from datetime import datetime
 import shiboken6
@@ -19,6 +20,7 @@ from src.views.reminder_interface import ReminderInterface
 from src.views.settings_interface import SettingsInterface
 from src.views.transitions import SnapshotTransition
 from src.views.update_notifier import UpdateNotifier
+from src.views.warmup import preload_document_libraries
 
 
 MONTH_NAMES = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
@@ -27,6 +29,31 @@ MONTH_NAMES = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "Au
 
 # Narrowest window (in logical pixels) in which the expanded menu stays beside the pages
 NAVIGATION_INLINE_WIDTH = 1100
+
+# The tabs in the order of the menu, which is also the order in which they are built: the first one (the start
+# page) right away, the others one by one while Schalk is idle after the start (building all of them took about
+# half a second before the window could appear). A tab opened earlier is built at that moment.
+# (attribute, object name = route key of the menu, icon, text, constructor)
+PAGES = (
+    ("invoice_interface", "InvoiceInterface", FIF.DOCUMENT, "Kundenrechnungen",
+     lambda c, parent: InvoiceInterface(c, parent)),
+    ("supplier_invoice_interface", "IncomingInvoiceInterface_Lieferant", FIF.SHOPPING_CART, "Lieferantenrechnungen",
+     lambda c, parent: IncomingInvoiceInterface(c, "Lieferant", parent)),
+    ("other_invoice_interface", "IncomingInvoiceInterface_Sonstige", FIF.FOLDER, "Sonstige Rechnungen",
+     lambda c, parent: IncomingInvoiceInterface(c, "Sonstige", parent)),
+    ("cashbook_interface", "CashbookInterface", FIF.CALENDAR, "Kassenbuch",
+     lambda c, parent: CashbookInterface(c, parent)),
+    ("quote_interface", "QuoteInterface", FIF.SEND, "Angebote", lambda c, parent: QuoteInterface(c, parent)),
+    ("reminder_interface", "ReminderInterface", FIF.MESSAGE, "Mahnungen", lambda c, parent: ReminderInterface(c, parent)),
+    ("customer_interface", "CustomerInterface", FIF.PEOPLE, "Kunden", lambda c, parent: CustomerInterface(c, parent)),
+    ("analysis_interface", "AnalysisInterface", FIF.PIE_SINGLE, "Auswertung",
+     lambda c, parent: AnalysisInterface(c, parent)),
+    ("settings_interface", "SettingsInterface", FIF.SETTING, "Einstellungen",
+     lambda c, parent: SettingsInterface(c, parent)),
+)
+# After the first frame: time for the window to settle, then one tab per pause (input in between is handled)
+FIRST_BUILD_DELAY_MS = 300
+BUILD_PAUSE_MS = 30
 
 
 class _MouseNavigation(QObject):
@@ -69,32 +96,29 @@ class _MouseNavigation(QObject):
 
 class MainWindow(FluentWindow):
     integrityChecked = Signal(list)
+    # invoice_interface, cashbook_interface, ...: the tabs, built on first use (see PAGES)
+    for _attribute, *_ in PAGES:
+        locals()[_attribute] = property(functools.partial(lambda self, attribute: self._page(attribute),
+                                                          attribute=_attribute))
+    del _attribute
 
     def __init__(self, db_controller: DBController):
         super().__init__()
         self.db_controller = db_controller
         self.init_window()
 
-        self.invoice_interface = InvoiceInterface(db_controller, self)
-        self.supplier_invoice_interface = IncomingInvoiceInterface(db_controller, "Lieferant", self)
-        self.other_invoice_interface = IncomingInvoiceInterface(db_controller, "Sonstige", self)
-        self.cashbook_interface = CashbookInterface(db_controller, self)
-        self.quote_interface = QuoteInterface(db_controller, self)
-        self.reminder_interface = ReminderInterface(db_controller, self)
-        self.customer_interface = CustomerInterface(db_controller, self)
-        self.analysis_interface = AnalysisInterface(db_controller, self)
-        self.settings_interface = SettingsInterface(db_controller, self)
-
-        self.addSubInterface(self.invoice_interface, FIF.DOCUMENT, 'Kundenrechnungen')
-        self.addSubInterface(self.supplier_invoice_interface, FIF.SHOPPING_CART, 'Lieferantenrechnungen')
-        self.addSubInterface(self.other_invoice_interface, FIF.FOLDER, 'Sonstige Rechnungen')
-        self.addSubInterface(self.cashbook_interface, FIF.CALENDAR, 'Kassenbuch')
-        self.addSubInterface(self.quote_interface, FIF.SEND, 'Angebote')
-        self.addSubInterface(self.reminder_interface, FIF.MESSAGE, 'Mahnungen')
-        self.addSubInterface(self.customer_interface, FIF.PEOPLE, 'Kunden')
-        self.addSubInterface(self.analysis_interface, FIF.PIE_SINGLE, 'Auswertung')
-        self.addSubInterface(self.settings_interface, FIF.SETTING, 'Einstellungen')
-        self.navigationInterface.setCurrentItem(self.invoice_interface.objectName())
+        self._pages = {}
+        attribute, _, icon, text, create = PAGES[0]
+        start_page = self._pages[attribute] = create(db_controller, self)
+        self.addSubInterface(start_page, icon, text)
+        for attribute, route_key, icon, text, create in PAGES[1:]:
+            # Only the menu entry for now; the tab itself is built later (see _page)
+            self.navigationInterface.addItem(routeKey=route_key, icon=icon, text=text, tooltip=text,
+                                             onClick=functools.partial(self._open_page, attribute))
+        self.navigationInterface.setCurrentItem(start_page.objectName())
+        self._settled = False  # all tabs built and the document libraries loaded (see _build_next_page)
+        self._build_timer = QTimer(self, singleShot=True)
+        self._build_timer.timeout.connect(self._build_next_page)
         self._guard_tab_changes()
         # Tabs visited, for the back and forward buttons of the mouse
         self._history = [self.stackedWidget.currentWidget()]
@@ -106,7 +130,6 @@ class MainWindow(FluentWindow):
         self._mouse_navigation = _MouseNavigation.attach(self)
 
         self.updates = UpdateNotifier(self)
-        self.settings_interface.updateCheckRequested.connect(self.updates.check_now)
         SignalBus.get().saveFailed.connect(self._on_save_failed)
         # Overdue invoices are re-evaluated hourly so a long running session stays correct
         self._overdue_timer = QTimer(self, interval=60 * 60 * 1000)
@@ -140,8 +163,41 @@ class MainWindow(FluentWindow):
         if not getattr(self, "_navigation_expanded", False):
             # Expanded on start; afterwards the menu button collapses and expands it as usual
             self._navigation_expanded = True
+            # The other tabs and the document libraries, once the window is on screen
+            self._build_timer.start(FIRST_BUILD_DELAY_MS)
             if self.width() >= NAVIGATION_INLINE_WIDTH:
                 QTimer.singleShot(0, self, lambda: self.navigationInterface.expand(useAni=False))
+
+    # --- Tabs built on demand ---
+    def _page(self, attribute: str):
+        """The tab, built now if it does not exist yet."""
+        page = self._pages.get(attribute)
+        if page is None:
+            spec = next(spec for spec in PAGES if spec[0] == attribute)
+            page = self._pages[attribute] = spec[4](self.db_controller, self)
+            assert page.objectName() == spec[1], "the route key of the menu must be the object name of the tab"
+            page.setProperty("isStackedTransparent", False)
+            self.stackedWidget.addWidget(page)
+            if attribute == "settings_interface":
+                page.updateCheckRequested.connect(self.updates.check_now)
+        return page
+
+    def _open_page(self, attribute: str, *_checked):
+        # The menu passes the "checked" state of its button along
+        self.switchTo(self._page(attribute))
+
+    def _build_next_page(self):
+        """Builds the next tab not built yet (order of the menu); afterwards the document libraries are loaded."""
+        missing = [spec[0] for spec in PAGES if spec[0] not in self._pages]
+        if missing:
+            self._page(missing[0])
+        if len(missing) > 1:
+            self._build_timer.start(BUILD_PAUSE_MS)
+        else:
+            preload_document_libraries(when_done=self._on_settled)
+
+    def _on_settled(self):
+        self._settled = True
 
     def _guard_tab_changes(self):
         """
@@ -229,14 +285,16 @@ class MainWindow(FluentWindow):
         now = datetime.now()
         return last is None or (last.year, last.month) != (now.year, now.month)
 
-    def remind_of_backup_when_ready(self, attempts: int = 20):
+    def remind_of_backup_when_ready(self, attempts: int = 40):
         """
-        The reminder appears only once the window is really on screen: right after an update the first start is
-        slow (Windows checks the new program files), and a dialog opened before the window was maximized and
-        painted stayed invisible behind its grey mask.
+        The reminder appears only once the window is really on screen and done with the work after the start
+        (building the tabs, loading the document libraries): right after an update the first start is slow
+        (Windows checks the new program files), and a dialog opened before the window was painted, or while it was
+        busy, showed its grey mask long before the dialog itself.
         """
         handle = self.windowHandle()
-        ready = self.isVisible() and handle is not None and handle.isExposed() and not self.isMinimized()
+        ready = self.isVisible() and handle is not None and handle.isExposed() and not self.isMinimized() \
+            and self._settled
         if not ready and attempts > 0:
             QTimer.singleShot(500, self, lambda: self.remind_of_backup_when_ready(attempts - 1))
             return

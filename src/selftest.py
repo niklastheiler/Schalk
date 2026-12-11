@@ -44,6 +44,16 @@ def _check(controller):
     problems = validate_en16931(xml)
     if problems:
         raise AssertionError("ZUGFeRD verletzt EN 16931: " + "; ".join(problems))
+    # The rules are checked in a process of their own (the EXE started again): it must start and answer
+    from src.utils import einvoice_validation, validation_service
+    service = validation_service.start()
+    if service is None:
+        raise AssertionError("Der Prüfprozess für E-Rechnungen startet nicht")
+    try:
+        if service.run(einvoice_validation.STYLESHEETS[0], xml) != []:
+            raise AssertionError("Der Prüfprozess beanstandet eine gültige Rechnung")
+    finally:
+        validation_service.stop()
     target = os.path.join(paths.DATA_DIR, "xrechnung.xml")
     export_xrechnung(controller, invoice, target)
     if read_einvoice(target).number != invoice.invoice_number:
