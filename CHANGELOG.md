@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.2
+## 1.6
 
 - Flüssige Übergänge beim Wechsel der Reiter und Ansichten (gleichmäßig 60 Bilder pro Sekunde)
 - Listen zeichnen sich deutlich schneller, beim Aktualisieren ohne Änderungen wird die Liste nicht neu aufgebaut

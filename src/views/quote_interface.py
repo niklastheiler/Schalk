@@ -9,6 +9,8 @@ from src.views.common import (COLOR_GREEN, COLOR_GREY, PDF_SVG, ROCKET_SVG, Colu
                               notify_error, notify_success, open_document, ask_discard_changes)
 from src.views.invoice_interface import _naive, add_action
 from src.views.quote_editor import QuoteEditor
+# Document libraries: loaded on first use, they took about a second at start (PEP 810)
+lazy from src.utils.pdf_generator import PDFGenerator
 
 logger = logging.getLogger(__name__)
 
@@ -114,7 +116,6 @@ class QuoteInterface(QWidget):
         self.show_list()
 
     def _render(self, quote_id) -> str:
-        from src.utils.pdf_generator import PDFGenerator
         quote = self.db_controller.get_quote(quote_id)
         path = paths.temp_document(f"Angebot_{quote.quote_number}.pdf")
         PDFGenerator(self.db_controller).generate_quote_pdf(quote, path)

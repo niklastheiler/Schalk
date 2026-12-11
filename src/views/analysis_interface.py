@@ -23,6 +23,7 @@ def _nice_step(value_range: float) -> float:
 class ChartCard(CardWidget):
     def __init__(self, title: str, parent=None):
         super().__init__(parent)
+        self._shown = None  # the numbers on display, see setup_chart()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 12)
         layout.addWidget(SubtitleLabel(title, self))
@@ -42,7 +43,7 @@ class ChartCard(CardWidget):
         # Same numbers as shown: rebuilding series and axes would only cost time (every change of the data
         # refreshes the page)
         key = tuple((name, tuple(data), colors.get(name)) for name, data in series_data.items())
-        if key == getattr(self, "_shown", None):
+        if key == self._shown:
             return
         self._shown = key
         self.chart.removeAllSeries()

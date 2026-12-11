@@ -7,6 +7,8 @@ import os
 import zipfile
 from src.controllers.db_controller import DBController
 from src.utils import paths
+# Document libraries: loaded on first use, they took about a second at start (PEP 810)
+lazy from src.utils.invoice_documents import build_invoice_pdf
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +37,6 @@ class DatevGenerator:
                 and not i.cancels_invoice_id]
 
     def generate_export(self, invoices: list, filepath: str) -> bool:
-        from src.utils.invoice_documents import build_invoice_pdf
         invoices = [i for i in invoices if i.status != "Storniert" and not i.cancels_invoice_id]
         try:
             files = {f"Rechnung_{i.invoice_number}.pdf": build_invoice_pdf(self.db_controller, i) for i in invoices}

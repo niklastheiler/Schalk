@@ -1,5 +1,7 @@
 """Checks of typed-in contact data (postal code, phone number, e-mail address, tax number)."""
 import re
+# Only needed when a number is checked
+lazy from stdnum.de import stnr
 from PySide6.QtCore import QRegularExpression
 from PySide6.QtGui import QRegularExpressionValidator
 
@@ -30,7 +32,6 @@ def is_valid_postal_code(value: str, country: str = "DE") -> bool:
 
 def is_valid_tax_number(value: str) -> bool:
     """German Steuernummer in the format of the tax office (e.g. 12/345/67890) or the 13-digit federal format."""
-    from stdnum.de import stnr
     return stnr.is_valid(value.strip())
 
 

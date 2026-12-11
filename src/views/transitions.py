@@ -91,23 +91,17 @@ class SnapshotTransition(QObject):
     current page; start(page, outgoing) for the pop-out variant, outgoing = snapshot(old page) before the switch.
     """
 
-    def __init__(self, host: QWidget, duration: int = DURATION, offset: int = OFFSET):
+    def __init__(self, host: QWidget):
         super().__init__(host)
         self.host = host
-        self.offset = offset
-        self.enabled = True
         self.overlay = _Overlay(host.parentWidget())
-        self.animation = QVariantAnimation(self, startValue=0.0, endValue=1.0, duration=duration)
+        self.animation = QVariantAnimation(self, startValue=0.0, endValue=1.0, duration=DURATION)
         self.animation.valueChanged.connect(self._on_progress)
         self.animation.finished.connect(self.finish)
         self._page = None
         self._pop_out = False
         self._begin_pending = False
         self._window = None
-        host.installEventFilter(self)
-
-    def is_running(self) -> bool:
-        return self._page is not None
 
     def snapshot(self, page: QWidget):
         """Picture of a page before it is left (pop-out variant)."""
@@ -118,9 +112,11 @@ class SnapshotTransition(QObject):
         self.finish()
         window = self.host.window()
         # No animation while the window is hidden or minimised: nobody would see it
-        if not self.enabled or not self.host.isVisible() or window.isMinimized():
+        if not self.host.isVisible() or window.isMinimized():
             return
         self._page = page
+        # Only while the transition runs: a resized or hidden area ends it (see eventFilter)
+        self.host.installEventFilter(self)
         self._pop_out = outgoing is not None
         # From now on the window skips the real page when it repaints (it stays visible and current)
         page.setUpdatesEnabled(False)
@@ -143,6 +139,8 @@ class SnapshotTransition(QObject):
         if self.animation.state() == QAbstractAnimation.Running:
             self.animation.stop()
         page, self._page = self._page, None
+        if page is not None:
+            self.host.removeEventFilter(self)
         self.overlay.hide()
         self.overlay.set_snapshot(None)
         if page is not None and shiboken6.isValid(page):
@@ -150,7 +148,7 @@ class SnapshotTransition(QObject):
 
     # --- Internals ---
     def _begin(self):
-        if not self._begin_pending or self._page is None:
+        if not self._begin_pending:
             return
         self._begin_pending = False
         self._window.removeEventFilter(self)
@@ -173,7 +171,7 @@ class SnapshotTransition(QObject):
         overlay.raise_()
 
     def _apply(self, progress: float):
-        self.overlay.dy = self.offset * (progress if self._pop_out else 1.0 - progress)
+        self.overlay.dy = OFFSET * (progress if self._pop_out else 1.0 - progress)
 
     def _on_progress(self, value):
         if self._page is None or self.overlay.pixmap is None:
@@ -190,7 +188,7 @@ class SnapshotTransition(QObject):
     def eventFilter(self, watched, event):
         if self._begin_pending and watched is self._window and event.type() == QEvent.UpdateRequest:
             self._begin()  # before this frame is painted
-        elif watched is self.host and event.type() in (QEvent.Resize, QEvent.Hide) and self.is_running():
+        elif watched is self.host and event.type() in (QEvent.Resize, QEvent.Hide) and self._page is not None:
             # A resized or hidden area makes the picture wrong: the real page at once
             self.finish()
         return False

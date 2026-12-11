@@ -8,6 +8,8 @@ from src.utils.signal_bus import SignalBus
 from src.views.common import (COLOR_RED, COLOR_YELLOW, PDF_SVG, Column, ListPage, fmt_date, fmt_money, notify_error, notify_success,
                               open_document)
 from src.views.invoice_interface import _naive, add_action
+# Document libraries: loaded on first use, they took about a second at start (PEP 810)
+lazy from src.utils.pdf_generator import PDFGenerator
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +110,6 @@ class ReminderInterface(ListPage):
         if not target:
             return
         try:
-            from src.utils.pdf_generator import PDFGenerator
             PDFGenerator(self.db_controller).generate_reminder_pdf(invoice, target, level)
         except Exception as e:
             logger.exception("Mahnung konnte nicht gespeichert werden")
@@ -126,7 +127,6 @@ class ReminderInterface(ListPage):
             if not target:
                 return
         try:
-            from src.utils.pdf_generator import PDFGenerator
             PDFGenerator(self.db_controller).generate_reminder_pdf(invoice, target, level)
             if print_only:
                 open_document(self, target, print_document=True)
