@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.2
+
+- Flüssige Übergänge beim Wechsel der Reiter und Ansichten (gleichmäßig 60 Bilder pro Sekunde)
+- Listen zeichnen sich deutlich schneller, beim Aktualisieren ohne Änderungen wird die Liste nicht neu aufgebaut
+- Rechnungen und Angebote mit vielen Positionen öffnen schneller
+- Ein zuvor geöffnetes Dokument gilt nicht mehr fälschlich als ungespeichert
+
 ## 1.5.1
 
 - Fahrzeugdaten: Kennzeichen, Typ/Modell, Fahrzeug-Ident-Nr., Zulassungsdatum und Versicherungsnummer (Baujahr und Kilometerstand entfallen)
