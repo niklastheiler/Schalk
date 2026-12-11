@@ -2,7 +2,6 @@
 import re
 from PySide6.QtCore import QRegularExpression
 from PySide6.QtGui import QRegularExpressionValidator
-from stdnum.de import stnr
 
 # Name@domain.tld: exactly one @, no spaces, a dot in the domain and a top-level domain of at least two letters
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[A-Za-z]{2,}")
@@ -31,6 +30,7 @@ def is_valid_postal_code(value: str, country: str = "DE") -> bool:
 
 def is_valid_tax_number(value: str) -> bool:
     """German Steuernummer in the format of the tax office (e.g. 12/345/67890) or the 13-digit federal format."""
+    from stdnum.de import stnr
     return stnr.is_valid(value.strip())
 
 

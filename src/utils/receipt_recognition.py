@@ -11,8 +11,6 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Optional
 from src.utils.archive import file_sha256
-from src.utils.einvoice_parser import read_einvoice
-from src.utils.pdf_text_guess import guess_from_text, read_pdf_text
 
 INCOME = "Einnahme"
 EXPENSE = "Barentnahme Firma" # business expense paid from the till
@@ -41,6 +39,9 @@ def _income(controller, invoice) -> ReceiptGuess:
 
 
 def recognize_receipt(controller, path: str) -> ReceiptGuess:
+    # Imported here: the e-invoice reader and the PDF text reader are only needed when a receipt is attached
+    from src.utils.einvoice_parser import read_einvoice
+    from src.utils.pdf_text_guess import guess_from_text, read_pdf_text
     own = _own_invoices(controller)
     seller = controller.current_seller()
     own_names = [seller.get("company_name"), f"{seller.get('first_name', '')} {seller.get('last_name', '')}".strip()]
