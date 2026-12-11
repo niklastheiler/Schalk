@@ -24,6 +24,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas as rl_canvas
 from reportlab.platypus import BaseDocTemplate, Frame, Image, KeepTogether, PageTemplate, Paragraph, Spacer, Table, TableStyle
+from src.utils.document_colors import document_color
 from src.controllers.db_controller import DBController
 from src.models.database import Invoice
 from src.utils import paths
@@ -51,17 +52,6 @@ RULE_STRONG = colors.HexColor("#CBD0D6")
 NOTE_BACKGROUND = colors.HexColor("#F4F5F7")
 MARKS = colors.HexColor("#9CA3AF")
 WATERMARK = colors.HexColor("#ECEEF1")
-
-# Accent colour of titles, table head and total (Einstellungen > Firmendaten)
-DOCUMENT_COLORS = {
-    "Nachtblau": "#1E3A5F",
-    "Anthrazit": "#374151",
-    "Petrol": "#0E5E66",
-    "Grün": "#2E6B3A",
-    "Bordeaux": "#7A1F2B",
-    "Rot": "#B3261E",
-}
-DEFAULT_DOCUMENT_COLOR = "Nachtblau"
 
 COUNTRY_NAMES = {
     "AT": "Österreich", "BE": "Belgien", "BG": "Bulgarien", "CH": "Schweiz", "CY": "Zypern", "CZ": "Tschechien",
@@ -141,10 +131,6 @@ def _period(start, end) -> str:
 def _iban(iban: str) -> str:
     compact = (iban or "").replace(" ", "")
     return " ".join(compact[i:i + 4] for i in range(0, len(compact), 4))
-
-
-def document_color(name: str) -> str:
-    return DOCUMENT_COLORS.get(name) or DOCUMENT_COLORS[DEFAULT_DOCUMENT_COLOR]
 
 
 @dataclass

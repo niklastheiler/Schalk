@@ -4,7 +4,6 @@ from PySide6.QtWidgets import QFileDialog
 from qfluentwidgets import FluentIcon as FIF, RoundMenu
 from src.controllers.db_controller import DBController, GoBDError
 from src.utils import paths
-from src.utils.pdf_generator import PDFGenerator
 from src.utils.signal_bus import SignalBus
 from src.views.common import (COLOR_RED, COLOR_YELLOW, PDF_SVG, Column, ListPage, fmt_date, fmt_money, notify_error, notify_success,
                               open_document)
@@ -109,6 +108,7 @@ class ReminderInterface(ListPage):
         if not target:
             return
         try:
+            from src.utils.pdf_generator import PDFGenerator
             PDFGenerator(self.db_controller).generate_reminder_pdf(invoice, target, level)
         except Exception as e:
             logger.exception("Mahnung konnte nicht gespeichert werden")
@@ -126,6 +126,7 @@ class ReminderInterface(ListPage):
             if not target:
                 return
         try:
+            from src.utils.pdf_generator import PDFGenerator
             PDFGenerator(self.db_controller).generate_reminder_pdf(invoice, target, level)
             if print_only:
                 open_document(self, target, print_document=True)

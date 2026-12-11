@@ -332,7 +332,7 @@ def test_narrow_window_keeps_header_and_columns_readable(window, controller, qap
 
 def test_editor_separator_and_program_color(window, controller, qapp):
     from qfluentwidgets import themeColor
-    from src.utils.pdf_generator import DOCUMENT_COLORS
+    from src.utils.document_colors import DOCUMENT_COLORS
     for editor in (window.invoice_interface.editor, window.quote_interface.editor):
         assert editor.formSeparator is not None
     controller.set_settings({"document_color": "Bordeaux"})

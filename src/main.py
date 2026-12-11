@@ -86,6 +86,12 @@ def _validate_with_wait_cursor(db_controller, invoice):
         QApplication.restoreOverrideCursor()
 
 
+def _archive_invoice_document(db_controller, invoice_id):
+    # Imported on first use: the PDF and e-invoice libraries take about a second to load
+    from src.utils.invoice_documents import archive_invoice_document
+    return archive_invoice_document(db_controller, invoice_id)
+
+
 def archive_folders() -> tuple:
     return paths.INVOICE_ARCHIVE_DIR, paths.REMINDER_ARCHIVE_DIR, paths.INCOMING_INVOICES_DIR, paths.RECEIPTS_DIR
 
@@ -127,8 +133,7 @@ def main():
         return 1
     db_controller = DBController(db_manager)
 
-    from src.utils.invoice_documents import archive_invoice_document
-    db_controller.archiver = lambda invoice_id: archive_invoice_document(db_controller, invoice_id)
+    db_controller.archiver = lambda invoice_id: _archive_invoice_document(db_controller, invoice_id)
     db_controller.einvoice_validator = lambda invoice: _validate_with_wait_cursor(db_controller, invoice)
 
     from src.views.main_window import MainWindow

@@ -6,7 +6,6 @@ from PySide6.QtWidgets import QFileDialog, QStackedWidget, QVBoxLayout, QWidget
 from qfluentwidgets import Action, BodyLabel, ComboBox, FluentIcon as FIF, MessageBoxBase, RoundMenu, SubtitleLabel
 from src.controllers.db_controller import UNPAID_STATUSES, DBController, GoBDError
 from src.utils import paths
-from src.utils.invoice_documents import build_invoice_pdf, export_xrechnung
 from src.utils.signal_bus import SignalBus
 from src.views.common import (COLOR_GREEN, COLOR_GREY, COLOR_RED, COLOR_YELLOW, PDF_SVG, Column, ListPage, confirm, fmt_date,
                               fmt_money, notify_error, notify_success, open_document, show_message, ask_discard_changes)
@@ -192,6 +191,7 @@ class InvoiceInterface(QWidget):
 
     # --- Documents ---
     def _pdf_path(self, invoice_id):
+        from src.utils.invoice_documents import build_invoice_pdf
         invoice = self.db_controller.get_invoice(invoice_id)
         try:
             return invoice, build_invoice_pdf(self.db_controller, invoice)
@@ -228,6 +228,7 @@ class InvoiceInterface(QWidget):
         notify_success(self, "PDF gespeichert", target)
 
     def export_xrechnung(self, invoice_id):
+        from src.utils.invoice_documents import export_xrechnung
         invoice = self.db_controller.get_invoice(invoice_id)
         target, _ = QFileDialog.getSaveFileName(self, "XRechnung speichern unter", paths.desktop_path(f"XRechnung_{invoice.invoice_number}.xml"), "XML (*.xml)")
         if not target:

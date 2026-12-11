@@ -4,7 +4,6 @@ from PySide6.QtWidgets import QFileDialog, QStackedWidget, QVBoxLayout, QWidget
 from qfluentwidgets import FluentIcon as FIF, RoundMenu
 from src.controllers.db_controller import DBController, GoBDError, QUOTE_STATUSES
 from src.utils import paths
-from src.utils.pdf_generator import PDFGenerator
 from src.utils.signal_bus import SignalBus
 from src.views.common import (COLOR_GREEN, COLOR_GREY, PDF_SVG, ROCKET_SVG, Column, ListPage, confirm, fmt_date, fmt_money,
                               notify_error, notify_success, open_document, ask_discard_changes)
@@ -115,6 +114,7 @@ class QuoteInterface(QWidget):
         self.show_list()
 
     def _render(self, quote_id) -> str:
+        from src.utils.pdf_generator import PDFGenerator
         quote = self.db_controller.get_quote(quote_id)
         path = paths.temp_document(f"Angebot_{quote.quote_number}.pdf")
         PDFGenerator(self.db_controller).generate_quote_pdf(quote, path)

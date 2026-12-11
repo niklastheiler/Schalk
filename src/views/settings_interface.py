@@ -9,14 +9,12 @@ from PySide6.QtGui import QImageReader, QIntValidator, QPixmap
 from PySide6.QtWidgets import QApplication, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
 from qfluentwidgets import (BodyLabel, CheckBox, ComboBox, LineEdit, MessageBoxBase, Pivot, PrimaryPushButton, PushButton,
                             SubtitleLabel)
-from stdnum import bic as stdnum_bic, iban as stdnum_iban
-from stdnum.eu import vat as stdnum_vat
 from src.utils.validation import (attach_tax_number_format, contact_problems, german_postal_code_validator,
                                   is_valid_tax_number, phone_validator)
 from src.controllers.db_controller import DBController, DEFAULT_PAYMENT_TERMS
 from src.utils import paths
 from src.utils.backup import create_backup, restore_backup
-from src.utils.pdf_generator import DEFAULT_DOCUMENT_COLOR, DOCUMENT_COLORS
+from src.utils.document_colors import DEFAULT_DOCUMENT_COLOR, DOCUMENT_COLORS
 from src.utils.signal_bus import SignalBus
 from src.version import APP_AUTHOR, APP_NAME, APP_VERSION
 from src.views.common import UnsavedChanges, confirm, make_scrollable, notify_error, notify_success, show_message
@@ -284,6 +282,8 @@ class SettingsInterface(UnsavedChanges, QWidget):
         self.load_settings()
 
     def _validate(self, values: dict) -> list:
+        from stdnum import bic as stdnum_bic, iban as stdnum_iban
+        from stdnum.eu import vat as stdnum_vat
         problems = []
         if values["iban"] and not stdnum_iban.is_valid(values["iban"]):
             problems.append("Die IBAN ist ungültig (Prüfziffer).")
@@ -297,6 +297,7 @@ class SettingsInterface(UnsavedChanges, QWidget):
         return problems
 
     def save_settings(self):
+        from stdnum import iban as stdnum_iban
         values = {key: edit.text().strip() for key, edit in self.edits.items()}
         values["iban"] = stdnum_iban.compact(values["iban"]) if values["iban"] else ""
         values["vat_id"] = values["vat_id"].replace(" ", "").upper()

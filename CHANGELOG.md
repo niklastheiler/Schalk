@@ -6,6 +6,7 @@
 - Listen zeichnen sich deutlich schneller, beim Aktualisieren ohne Änderungen wird die Liste nicht neu aufgebaut
 - Rechnungen und Angebote mit vielen Positionen öffnen schneller
 - Ein zuvor geöffnetes Dokument gilt nicht mehr fälschlich als ungespeichert
+- Schnellerer Programmstart: PDF- und E-Rechnungs-Bibliotheken werden erst bei der ersten Verwendung geladen
 
 ## 1.5.1
 

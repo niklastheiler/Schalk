@@ -1,7 +1,6 @@
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 from qfluentwidgets import BodyLabel, FluentIcon as FIF, LineEdit, PrimaryPushButton, PushButton, RoundMenu, SubtitleLabel
-from stdnum.eu import vat as stdnum_vat
 from src.controllers.db_controller import DBController
 from src.utils.signal_bus import SignalBus
 from src.utils.validation import contact_problems, german_postal_code_validator, phone_validator, postal_code_validator
@@ -11,6 +10,7 @@ from src.views.invoice_interface import add_action
 
 def customer_problems(values: dict) -> list:
     """Checks the fields an e-invoice validator would reject; values are changed to their normalized form."""
+    from stdnum.eu import vat as stdnum_vat
     problems = []
     values["country"] = (values.get("country") or "DE").upper()
     if len(values["country"]) != 2 or not values["country"].isalpha():

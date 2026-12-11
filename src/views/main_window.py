@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from qfluentwidgets import FluentIcon as FIF, FluentWindow, InfoBar, InfoBarPosition, MessageBox, Theme, setTheme, setThemeColor
 from src.controllers.db_controller import DBController
 from src.utils import paths
-from src.utils.pdf_generator import DEFAULT_DOCUMENT_COLOR, document_color
+from src.utils.document_colors import DEFAULT_DOCUMENT_COLOR, document_color
 from src.utils.signal_bus import SignalBus
 from src.views.analysis_interface import AnalysisInterface
 from src.views.common import ask_discard_changes
