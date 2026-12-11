@@ -39,6 +39,12 @@ class ChartCard(CardWidget):
         layout.addWidget(self.chartView)
 
     def setup_chart(self, series_data: dict, colors: dict):
+        # Same numbers as shown: rebuilding series and axes would only cost time (every change of the data
+        # refreshes the page)
+        key = tuple((name, tuple(data), colors.get(name)) for name, data in series_data.items())
+        if key == getattr(self, "_shown", None):
+            return
+        self._shown = key
         self.chart.removeAllSeries()
         for axis in self.chart.axes():
             self.chart.removeAxis(axis)

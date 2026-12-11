@@ -3,15 +3,17 @@ Building blocks shared by all pages: virtual table model (no widgets per row, so
 thousands of records stay fluid), filter proxy, list page base class and message helpers.
 """
 import logging
+import math
+import operator
 import os
 import re
 import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable, List, Optional
-from PySide6.QtCore import QAbstractTableModel, QEvent, QItemSelection, QItemSelectionModel, QModelIndex, QPersistentModelIndex, QRectF, QSortFilterProxyModel, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QPainter, QPen
-from PySide6.QtWidgets import QAbstractItemView, QAbstractScrollArea, QFrame, QHBoxLayout, QHeaderView, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtCore import QAbstractTableModel, QEvent, QItemSelection, QItemSelectionModel, QModelIndex, QPersistentModelIndex, QPointF, QRectF, QSortFilterProxyModel, Qt, QTimer
+from PySide6.QtGui import QBrush, QColor, QFontMetrics, QFontMetricsF, QImage, QPainter, QPen, QTransform
+from PySide6.QtWidgets import QAbstractItemView, QAbstractScrollArea, QApplication, QFrame, QHBoxLayout, QHeaderView, QScrollArea, QStyle, QVBoxLayout, QWidget
 from qfluentwidgets import (ComboBox, InfoBar, InfoBarPosition, MessageBox, PrimaryPushButton, PushButton,
                             RoundMenu, SearchLineEdit, SubtitleLabel, TableView)
 from qfluentwidgets import FluentIcon as FIF
@@ -19,12 +21,22 @@ from qfluentwidgets.components.widgets.table_view import TableItemDelegate
 from PySide6.QtWidgets import QStyledItemDelegate
 from PySide6.QtCore import QByteArray
 from PySide6.QtSvg import QSvgRenderer
-from qfluentwidgets import themeColor
+from qfluentwidgets import isDarkTheme, themeColor
+from qfluentwidgets.common.color import autoFallbackThemeColor
+from qfluentwidgets.common.font import getFont
 from src.utils import text as _text
 
 logger = logging.getLogger(__name__)
 
 RECORD_ROLE = Qt.UserRole + 1
+# Roles as plain ints for RecordTableModel.data
+_DISPLAY_ROLE = int(Qt.ItemDataRole.DisplayRole.value)
+_TOOLTIP_ROLE = int(Qt.ItemDataRole.ToolTipRole.value)
+_ALIGNMENT_ROLE = int(Qt.ItemDataRole.TextAlignmentRole.value)
+_BACKGROUND_ROLE = int(Qt.ItemDataRole.BackgroundRole.value)
+_RECORD_ROLE = int(RECORD_ROLE)
+_CELL_FLAGS = Qt.ItemIsSelectable | Qt.ItemIsEnabled | Qt.ItemNeverHasChildren
+_EDITABLE_FLAGS = _CELL_FLAGS | Qt.ItemIsEditable
 # Only documents are handed to Windows: a disguised program (e.g. a .bat file) would be run instead of shown
 OPENABLE_EXTENSIONS = (".pdf", ".xml")
 
@@ -84,11 +96,67 @@ GRID_FRAME_COLOR = "#D3D7DC"    # around the rows
 GRID_SURFACE_COLOR = "#FFFFFF"
 
 
+# Padding of the cells in the table style sheet of the UI library ("QTableView::item { padding-left/right: 16px }")
+CELL_PADDING = 16
+
+
+class _IconImages:
+    """
+    The icons of the cells (drop-down arrow, PDF, rocket) rendered once per icon, size, screen scaling and
+    sub-pixel position and then copied pixel for pixel: rendering the SVG anew in every cell of every frame cost
+    40-90 µs per icon.
+    """
+
+    def __init__(self):
+        self._images = {}
+
+    def draw(self, painter: QPainter, key, renderer: Callable[[], QSvgRenderer], rect: QRectF, device: QTransform,
+             inverse: QTransform):
+        sx, sy = device.m11(), device.m22()
+        corner = device.map(rect.topLeft())
+        x, y = math.floor(corner.x()), math.floor(corner.y())
+        fx, fy = round(corner.x() - x, 3), round(corner.y() - y, 3)
+        image_key = (key, rect.width(), rect.height(), sx, sy, fx, fy)
+        image = self._images.get(image_key)
+        if image is None:
+            if len(self._images) > 512:  # e.g. after many accent colour changes
+                self._images.clear()
+            image = QImage(math.ceil(fx + rect.width() * sx) + 1, math.ceil(fy + rect.height() * sy) + 1,
+                           QImage.Format_ARGB32_Premultiplied)
+            image.fill(Qt.transparent)
+            image_painter = QPainter(image)
+            image_painter.setTransform(QTransform(sx, 0, 0, sy, fx, fy))
+            renderer().render(image_painter, QRectF(0, 0, rect.width(), rect.height()))
+            image_painter.end()
+            self._images[image_key] = image
+        # Device pixels 1:1: the world transform cancels the scaling of the screen
+        painter.setWorldTransform(QTransform.fromTranslate(x, y) * inverse)
+        painter.drawImage(QPointF(0, 0), image)
+        painter.setWorldTransform(QTransform())
+
+
+_ARROW_RENDERERS = {}
+
+
+def _arrow_renderer() -> QSvgRenderer:
+    path = FIF.ARROW_DOWN.path()
+    renderer = _ARROW_RENDERERS.get(path)
+    if renderer is None:
+        renderer = _ARROW_RENDERERS[path] = QSvgRenderer(path)
+    return renderer
+
+
 class GridTableView(TableView):
     """
     Table on a white surface with fine lines: clear lines between the rows, lighter ones between the columns and
     a thin frame around the rows. Drawn by the table itself: a style sheet or style of its own would interfere
     with the one of the UI library.
+
+    The cells of a RecordTableModel are painted here too, in one pass per frame: through the item delegates every
+    cell cost some 40 calls between Qt and Python (paint, initStyleOption and a dozen data() calls, each mapped
+    through the filter proxy) and a full repaint of a list took 50-70 ms, longer than three frames of a page
+    transition. The result is pixel for pixel what TableItemDelegate (flat cells, see _flat_cells) with the
+    table style sheet draws; the delegates stay for the drop-down editor, tooltips and size hints.
     """
 
     def __init__(self, parent=None):
@@ -98,6 +166,11 @@ class GridTableView(TableView):
         self._row_pen = QPen(QColor(GRID_COLOR), 0)
         self._column_pen = QPen(QColor(GRID_COLUMN_COLOR), 0)
         self._frame_pen = QPen(QColor(GRID_FRAME_COLOR), 0)
+        self._surface = QColor(GRID_SURFACE_COLOR)
+        self._shades = {}  # (dark, alpha) -> colour of the hover/selection shade
+        self._text_key = None
+        self._texts = {}  # (text, width) -> (elided text, offset of the centred text)
+        self._icons = _IconImages()
         # One even fill: the lines separate the rows, stripes are not needed (colours mark state and selection)
         self.setAlternatingRowColors(False)
 
@@ -121,18 +194,67 @@ class GridTableView(TableView):
         bottom = min(self.viewport().height() - 1, self.rowViewportPosition(rows - 1) + self.rowHeight(rows - 1) - 1)
         return rows, columns, right, bottom
 
+    # --- Hover, press and selection repaint only the rows that change ---
+    # (the UI library repainted the whole table for every cell the mouse entered)
+    def _update_rows(self, rows):
+        viewport = self.viewport()
+        width, height = viewport.width(), viewport.height()
+        for row in rows:
+            if row is not None and row >= 0:
+                y, h = self.rowViewportPosition(row), self.rowHeight(row)
+                if y + h > 0 and y < height:
+                    viewport.update(0, y, width, h)
+
+    def _setHoverRow(self, row: int):
+        old = self.delegate.hoverRow
+        if row != old:
+            self.delegate.setHoverRow(row)
+            self._update_rows((old, row))
+
+    def _setPressedRow(self, row: int):
+        if self.selectionMode() == QAbstractItemView.NoSelection:
+            return
+        old = self.delegate.pressedRow
+        self.delegate.setPressedRow(row)
+        if row != old:
+            self._update_rows((old, row))
+
+    def _setSelectedRows(self, indexes):
+        if self.selectionMode() == QAbstractItemView.NoSelection:
+            return
+        delegate = self.delegate
+        before, pressed = set(delegate.selectedRows), delegate.pressedRow
+        delegate.setSelectedRows(indexes)
+        changed = before ^ delegate.selectedRows
+        if delegate.pressedRow != pressed:
+            changed.add(pressed)
+        if len(changed) > 64:
+            self.viewport().update()
+        else:
+            self._update_rows(changed)
+
+    # --- Painting ---
     def paintEvent(self, event):
         body = self._body()
-        if body:
-            # White surface under the rows; hover, selection and row colours are drawn on top of it
-            painter = QPainter(self.viewport())
-            painter.fillRect(0, 0, body[2] + 1, body[3] + 1, QColor(GRID_SURFACE_COLOR))
-            painter.end()
-        super().paintEvent(event)
         if not body:
+            super().paintEvent(event)
             return
         rows, columns, right, bottom = body
+        proxy = self.model()
+        source = proxy.sourceModel() if isinstance(proxy, QSortFilterProxyModel) else None
         painter = QPainter(self.viewport())
+        # White surface under the rows; hover, selection and row colours are drawn on top of it
+        painter.fillRect(0, 0, right + 1, bottom + 1, self._surface)
+        if isinstance(source, RecordTableModel):
+            self._paint_records(painter, event, proxy, source, rows, columns, bottom)
+        else:
+            painter.end()
+            super().paintEvent(event)  # other models: the delegates paint the cells
+            painter = QPainter(self.viewport())
+        self._paint_grid(painter, rows, columns, right, bottom)
+        painter.end()
+
+    def _paint_grid(self, painter: QPainter, rows: int, columns: int, right: int, bottom: int):
         painter.setRenderHint(QPainter.Antialiasing, False)
         header = self.horizontalHeader()
         painter.setPen(self._column_pen)
@@ -142,8 +264,10 @@ class GridTableView(TableView):
             x = header.sectionViewportPosition(column) + header.sectionSize(column) - 1
             if 0 <= x < right:
                 painter.drawLine(x, 0, x, bottom)
+        # Only the visible rows: looping over all of them cost ~3 ms per frame with 3000 invoices
         painter.setPen(self._row_pen)
-        for row in range(rows - 1):
+        first, last = self.rowAt(0), self.rowAt(bottom)
+        for row in range(max(first, 0), min(last if last >= 0 else rows - 1, rows - 2) + 1):
             y = self.rowViewportPosition(row) + self.rowHeight(row) - 1
             if 0 <= y < bottom:
                 painter.drawLine(0, y, right, y)
@@ -152,7 +276,122 @@ class GridTableView(TableView):
         painter.drawLine(0, 0, 0, bottom)
         painter.drawLine(right, 0, right, bottom)
         painter.drawLine(0, bottom, right, bottom)
-        painter.end()
+
+    def _shade(self, dark: bool, alpha: int) -> QColor:
+        color = self._shades.get((dark, alpha))
+        if color is None:
+            value = 255 if dark else 0
+            color = self._shades[(dark, alpha)] = QColor(value, value, value, alpha)
+        return color
+
+    def _paint_records(self, painter: QPainter, event, proxy, source: "RecordTableModel", rows: int, columns: int,
+                       bottom: int):
+        """
+        The visible cells as TableItemDelegate (flat) + QStyledItemDelegate + the table style sheet draw them:
+        row background (row colour, otherwise the shade of hover/press/selection), selection indicator, text in
+        the font of the delegate, aligned and elided like QCommonStyle does it, and the icons of the drop-down
+        and action columns.
+        """
+        header = self.horizontalHeader()
+        cells = [(column, header.sectionViewportPosition(column), header.sectionSize(column))
+                 for column in range(columns) if not header.isSectionHidden(column)]
+        if not cells:
+            return
+        left = min(x for _, x, _ in cells)
+        width = max(x + w for _, x, w in cells) - left
+        # Rows touched by the dirty region, each painted once (the shades are translucent)
+        dirty_rows = set()
+        for rect in event.region():
+            first = self.rowAt(rect.top())
+            if first < 0 or rect.top() > bottom:
+                continue
+            last = self.rowAt(min(rect.bottom(), bottom))
+            dirty_rows.update(range(first, (last if last >= 0 else rows - 1) + 1))
+        if not dirty_rows:
+            return
+
+        state = self.delegate
+        selected_rows, hover_row, pressed_row = state.selectedRows, state.hoverRow, state.pressedRow
+        dark = isDarkTheme()
+        indicator = None
+        if selected_rows and self.horizontalScrollBar().value() == 0 and not header.isSectionHidden(0):
+            indicator = autoFallbackThemeColor(state.lightCheckedColor, state.darkCheckedColor)
+        font = getFont(13)  # what TableItemDelegate.initStyleOption gives every cell (the model has no FontRole)
+        margin = CELL_PADDING + QApplication.style().pixelMetric(QStyle.PM_FocusFrameHMargin) + 1
+        if (font.key(), margin) != self._text_key:
+            self._text_key, self._texts = (font.key(), margin), {}
+        texts = self._texts
+        metrics, metrics_f = QFontMetrics(font), QFontMetricsF(font)
+        ascent = metrics_f.ascent()
+        line_height = math.ceil(metrics_f.ascent() + metrics_f.descent())
+        text_color = QColor(Qt.white if dark else Qt.black)
+        painter.setFont(font)
+        painter.setPen(text_color)
+        device = painter.deviceTransform()
+        inverse = device.inverted()[0]
+        columns_of = source.columns
+        delegates = {column: self.itemDelegateForColumn(column) for column, _, _ in cells}
+        icons = []
+        for row in sorted(dirty_rows):
+            y, h = self.rowViewportPosition(row), self.rowHeight(row)
+            record = source._rows[proxy.mapToSource(proxy.index(row, 0)).row()]
+            row_texts = source._record_texts(record)
+            color = source.row_color(record) if source.row_color else None
+            selected = row in selected_rows
+            if color is not None:
+                painter.fillRect(left, y, width, h, color)
+            else:
+                if selected:
+                    alpha = (15 if dark else 9) if row == pressed_row else 25 if row == hover_row else 17
+                else:
+                    alpha = (9 if dark else 6) if row == pressed_row else 12 if row == hover_row else 0
+                if alpha:
+                    painter.fillRect(left, y, width, h, self._shade(dark, alpha))
+            if selected and indicator is not None:
+                inset = round(0.35 * h if row == pressed_row else 0.257 * h)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(indicator)
+                painter.drawRoundedRect(4, inset + y, 3, h - 2 * inset, 1.5, 1.5)
+                painter.setPen(text_color)
+            # QStyle.alignedRect: height / 2 - text height / 2, both rounded down
+            baseline = y + h // 2 - line_height // 2 + ascent
+            for column, x, w in cells:
+                spec = columns_of[column]
+                hidden = False
+                if spec.choices:
+                    editing = getattr(delegates[column], "_editing", None)
+                    hidden = editing is not None and editing.isValid() and editing.row() == row and editing.column() == column
+                    if not hidden and spec.choices(record):
+                        center_y = y + (h - 1) // 2  # QRect.center()
+                        icons.append((FIF.ARROW_DOWN.path(), _arrow_renderer, QRectF(x + w - 21, center_y - 4, 9, 9)))
+                elif spec.icon_svg:
+                    enabled = spec.is_enabled(record)
+                    delegate = delegates[column]
+                    half = ACTION_ICON_SIZE / 2
+                    icons.append(((column, themeColor().name() if enabled else DISABLED_ICON_COLOR),
+                                  lambda delegate=delegate, enabled=enabled: delegate._renderer(enabled),
+                                  QRectF(x + w / 2 - half, y + h / 2 - half, ACTION_ICON_SIZE, ACTION_ICON_SIZE)))
+                text = row_texts[column]
+                available = w - 2 * margin
+                if not text or hidden or available <= 0:
+                    continue
+                layout = texts.get((text, available, spec.align))
+                if layout is None:
+                    if len(texts) > 20000:
+                        texts.clear()
+                    elided = metrics.elidedText(text, Qt.ElideRight, available)
+                    # QTextLayout alignment in 1/64 px, like QTextEngine.alignLine
+                    free = available * 64 - round(metrics_f.horizontalAdvance(elided.rstrip()) * 64)
+                    if spec.align & Qt.AlignRight:
+                        offset = free / 64
+                    elif spec.align & Qt.AlignHCenter:
+                        offset = (abs(free) // 2) * (1 if free >= 0 else -1) / 64
+                    else:
+                        offset = 0.0
+                    layout = texts[(text, available, spec.align)] = (elided, offset)
+                painter.drawText(QPointF(x + margin + layout[1], baseline), layout[0])
+        for key, renderer, rect in icons:
+            self._icons.draw(painter, key, renderer, rect, device, inverse)
 
 
 def _flat_cells(delegate):
@@ -250,7 +489,8 @@ def form_state(widgets) -> dict:
     values = {}
     for root in widgets:
         for widget in [root] + root.findChildren(QWidget):
-            if not shiboken6.isValid(widget):
+            # Fields built ahead or on their way out (item rows of the editors) are no input of the form
+            if not shiboken6.isValid(widget) or getattr(widget, "not_a_form_field", False):
                 continue
             if isinstance(widget, QLineEdit):
                 value = widget.text()
@@ -427,27 +667,39 @@ class RecordTableModel(QAbstractTableModel):
         return text
 
     def flags(self, index):
-        flags = super().flags(index)
-        if index.isValid() and self.columns[index.column()].choices and self.columns[index.column()].choices(self._rows[index.row()]):
-            flags |= Qt.ItemIsEditable
-        return flags
+        row = index.row()
+        if row < 0:
+            return Qt.ItemIsDropEnabled  # what QAbstractTableModel.flags gives an invalid index
+        choices = self.columns[index.column()].choices
+        if choices and choices(self._rows[row]):
+            return _EDITABLE_FLAGS
+        return _CELL_FLAGS
 
-    def data(self, index, role=Qt.DisplayRole):
-        if not index.isValid():
-            return None
-        row, col = index.row(), index.column()
-        if role == Qt.DisplayRole:
-            return self.text(row, col)
-        if role == Qt.TextAlignmentRole:
-            return int(self.columns[col].align)
-        if role == Qt.ToolTipRole:
-            column = self.columns[col]
-            return column.tooltip if column.is_enabled(self._rows[row]) else (column.disabled_tooltip or column.tooltip)
-        if role == Qt.BackgroundRole and self.row_color:
+    def data(self, index, role=_DISPLAY_ROLE):
+        # Asked for every cell and role: plain int roles (an enum comparison costs more than the lookup) and the
+        # display text first; an invalid index has row -1
+        if role == _DISPLAY_ROLE:
+            row = index.row()
+            if row < 0:
+                return None
+            return self._record_texts(self._rows[row])[index.column()]
+        if role == _ALIGNMENT_ROLE:
+            return int(self.columns[index.column()].align) if index.row() >= 0 else None
+        if role == _BACKGROUND_ROLE:
+            row = index.row()
+            if row < 0 or not self.row_color:
+                return None
             color = self.row_color(self._rows[row])
             return QBrush(color) if color else None
-        if role == RECORD_ROLE:
-            return self._rows[row]
+        if role == _RECORD_ROLE:
+            row = index.row()
+            return self._rows[row] if row >= 0 else None
+        if role == _TOOLTIP_ROLE:
+            row = index.row()
+            if row < 0:
+                return None
+            column = self.columns[index.column()]
+            return column.tooltip if column.is_enabled(self._rows[row]) else (column.disabled_tooltip or column.tooltip)
         return None
 
 
@@ -576,6 +828,9 @@ class RecordFilterProxy(QSortFilterProxyModel):
         self.predicate: Optional[Callable[[Any], bool]] = None
 
     def set_filters(self, year=None, month=None, search=""):
+        if (year, month, search.lower().strip()) == (self.year, self.month, self.search):
+            # Unchanged: a model reset filters again by itself, a second pass over all rows is not needed
+            return
         self.beginFilterChange()
         self.year, self.month, self.search = year, month, search.lower().strip()
         self.endFilterChange(QSortFilterProxyModel.Direction.Rows)
@@ -805,6 +1060,14 @@ class ListPage(QWidget):
         self._refresh_scheduled = False
         self._dirty = False
         records = self.records()
+        previous = getattr(self, "_shown_records", None)
+        self._shown_records = list(records)
+        if previous is not None and len(previous) == len(records) and all(map(operator.is_, previous, records)):
+            # The very same record objects (changed records arrive as new objects from the controller): no model
+            # reset, sorting and filtering; only states shown outside the texts (e.g. row colours) are repainted
+            self.table.viewport().update()
+            self.on_refreshed(records)
+            return
         selected_ids = {getattr(r, "id", None) for r in self.selected_records()}
         self.model.set_rows(records)
         if self.date_of:

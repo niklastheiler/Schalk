@@ -17,6 +17,7 @@ from src.views.invoice_interface import InvoiceInterface
 from src.views.quote_interface import QuoteInterface
 from src.views.reminder_interface import ReminderInterface
 from src.views.settings_interface import SettingsInterface
+from src.views.transitions import SnapshotTransition
 from src.views.update_notifier import UpdateNotifier
 
 
@@ -30,19 +31,27 @@ NAVIGATION_INLINE_WIDTH = 1100
 
 class _MouseNavigation(QObject):
     """
-    Back and forward buttons of the mouse anywhere in the main window (not in dialogs). One filter for the whole
-    application, owned by it: it never refers to a destroyed window (only a weak reference, checked before use).
+    Back and forward buttons of the mouse anywhere in the main window (not in dialogs). The filter sits on the
+    window's QWindow, which receives every mouse press of the main window before its widgets do, but not the paint,
+    timer and layout events of all widgets (an application-wide filter ran Python for each of those, thousands per
+    second while a page was built). Owned by the application: it never refers to a destroyed window (only a weak
+    reference, checked before use).
     """
     _instance = None
 
     @classmethod
     def attach(cls, window):
         if cls._instance is None or not shiboken6.isValid(cls._instance):
-            app = QApplication.instance()
-            cls._instance = cls(app)
-            app.installEventFilter(cls._instance)
-        cls._instance._window = weakref.ref(window)
-        return cls._instance
+            cls._instance = cls(QApplication.instance())
+        instance = cls._instance
+        instance._window = weakref.ref(window)
+        handle = window.windowHandle()
+        if handle is None:
+            # No native window yet (not expected for the frameless window): fall back to the whole application
+            QApplication.instance().installEventFilter(instance)
+        else:
+            handle.installEventFilter(instance)
+        return instance
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -146,13 +155,21 @@ class MainWindow(FluentWindow):
         """
         stacked = self.stackedWidget
         switch = stacked.setCurrentWidget
+        # The library's animation moved the real page and repainted all of it in every frame; the snapshot
+        # transition moves a picture of it instead (see transitions.py), the switch itself is instant
+        stacked.setAnimationEnabled(False)
+        self._transition = SnapshotTransition(stacked.view)
 
         def guarded(widget, popOut=True):
             current = stacked.currentWidget()
             if widget is not current and current is not None and not self.leave_allowed(current):
                 self.navigationInterface.setCurrentItem(current.objectName())
                 return
+            changing = widget is not current and current is not None
+            outgoing = self._transition.snapshot(current) if changing and popOut and stacked.isVisible() else None
             switch(widget, popOut)
+            if changing and stacked.currentWidget() is widget:
+                self._transition.start(widget, outgoing)
         stacked.setCurrentWidget = guarded
 
     # --- Back and forward buttons of the mouse ---

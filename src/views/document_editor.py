@@ -1,6 +1,6 @@
 """Shared editor for documents with line items (invoices and quotes)."""
 from typing import Optional
-from PySide6.QtCore import QLocale, QStringListModel, Qt, Signal
+from PySide6.QtCore import QLocale, QStringListModel, Qt, QTimer, Signal
 from PySide6.QtGui import QDoubleValidator
 from PySide6.QtWidgets import QAbstractItemView, QCompleter, QFormLayout, QHBoxLayout, QHeaderView, QVBoxLayout, QWidget
 from qfluentwidgets import FluentIcon as FIF
@@ -21,6 +21,11 @@ SMALL_BUSINESS_REASON = EXEMPTION_REASON_PRESETS[0]
 
 COL_TITLE, COL_QTY, COL_UNIT, COL_PRICE, COL_TAX, COL_DELETE = range(6)
 ITEM_WIDGET_HEIGHT = 33
+# Item rows built ahead while Schalk is idle: building the six Fluent fields of a row (each with its own style
+# sheet) took 7 ms, so opening a document with 8 items stalled the window for about 100 ms
+SPARE_ROWS = 12
+SPARE_FIRST_DELAY_MS = 1500
+SPARE_REFILL_DELAY_MS = 400
 
 
 def _german_number(value: float) -> str:
@@ -63,9 +68,14 @@ class DocumentEditor(UnsavedChanges, QWidget):
         self.customer_id: Optional[int] = None
         self._read_only = False
         self._customer_entries = {}
+        self._postal_code_validators = {}
+        self._spare_rows = []
+        self._spare_timer = QTimer(self, singleShot=True)
+        self._spare_timer.timeout.connect(self._build_spare_row)
         self.init_ui()
         SignalBus.get().customersChanged.connect(self._reload_customer_completer)
         self._reload_customer_completer()
+        self._spare_timer.start(SPARE_FIRST_DELAY_MS)
 
     # --- UI ---
     def init_ui(self):
@@ -327,7 +337,7 @@ class DocumentEditor(UnsavedChanges, QWidget):
                      self.cityEdit, *self.vehicleEdits.values()):
             edit.clear()
         self.exemptionEdit.setText(SMALL_BUSINESS_REASON if self.db_controller.is_small_business() else "")
-        self.table.setRowCount(0)
+        self._release_rows()
         self.clear_document_fields()
         self._update_postal_code_validator()
         self.update_totals()
@@ -338,9 +348,14 @@ class DocumentEditor(UnsavedChanges, QWidget):
             self._fill_customer(customer)
         self.exemptionEdit.setText(document.tax_exemption_reason or "")
         self._show_vehicle(document)
-        self.table.setRowCount(0)
-        for item in document.items:
-            self.add_item_row(item)
+        # All rows in one go: no repaint and no totals per row (that made loading quadratic)
+        self.table.setUpdatesEnabled(False)
+        try:
+            self._release_rows()
+            for item in document.items:
+                self.add_item_row(item, update=False)
+        finally:
+            self.table.setUpdatesEnabled(True)
         self.update_totals()
 
     def set_read_only(self, read_only: bool):
@@ -360,10 +375,8 @@ class DocumentEditor(UnsavedChanges, QWidget):
         self.table.setColumnHidden(COL_DELETE, read_only)
 
     # --- Items ---
-    def add_item_row(self, item=None):
-        row = self.table.rowCount()
-        self.table.insertRow(row)
-
+    def _new_row_widgets(self) -> tuple:
+        """The fields of one item row: title, quantity, unit, price, tax rate and the delete button."""
         # Created with the table as parent: a parentless widget would briefly pop up as its own window
         parent = self.table.viewport()
         title_edit = LineEdit(parent)
@@ -381,9 +394,53 @@ class DocumentEditor(UnsavedChanges, QWidget):
         delete_btn = PushButton("X", parent)
         delete_btn.setFixedWidth(40)
         delete_btn.clicked.connect(lambda: self._delete_row(title_edit))
+        widgets = (title_edit, qty_edit, unit_edit, price_edit, tax_combo, delete_btn)
         # All fields of a row share the same height
-        for widget in (title_edit, qty_edit, unit_edit, price_edit, tax_combo, delete_btn):
+        for widget in widgets:
             widget.setFixedHeight(ITEM_WIDGET_HEIGHT)
+        return widgets
+
+    def _build_spare_row(self):
+        """Builds one row ahead (hidden, already styled) and comes back for the next one while there is time."""
+        if len(self._spare_rows) >= SPARE_ROWS:
+            return
+        widgets = self._new_row_widgets()
+        for widget in widgets:
+            widget.hide()
+            widget.ensurePolished()
+            # Not an input of the document while it waits (see form_state)
+            widget.not_a_form_field = True
+        self._spare_rows.append(widgets)
+        if len(self._spare_rows) < SPARE_ROWS:
+            self._spare_timer.start(0)
+
+    def _take_row_widgets(self) -> tuple:
+        if not self._spare_rows:
+            widgets = self._new_row_widgets()
+        else:
+            widgets = self._spare_rows.pop()
+            for widget in widgets:
+                widget.not_a_form_field = False
+        if not self._spare_timer.isActive():
+            self._spare_timer.start(SPARE_REFILL_DELAY_MS)
+        return widgets
+
+    def _release_rows(self):
+        """
+        Removes all item rows. Their fields are only deleted when Schalk is back in its event loop: until then they
+        must not count as input (a document opened right afterwards would look changed although nothing was typed).
+        """
+        for row in range(self.table.rowCount()):
+            for col in range(COL_DELETE + 1):
+                widget = self.table.cellWidget(row, col)
+                if widget is not None:
+                    widget.not_a_form_field = True
+        self.table.setRowCount(0)
+
+    def add_item_row(self, item=None, update: bool = True):
+        row = self.table.rowCount()
+        self.table.insertRow(row)
+        title_edit, qty_edit, unit_edit, price_edit, tax_combo, delete_btn = self._take_row_widgets()
 
         if item is not None:
             title_edit.setText(item.title)
@@ -411,7 +468,8 @@ class DocumentEditor(UnsavedChanges, QWidget):
         for edit in (title_edit, qty_edit, price_edit):
             edit.textChanged.connect(self.update_totals)
         tax_combo.currentIndexChanged.connect(self.update_totals)
-        self.update_totals()
+        if update:
+            self.update_totals()
 
     def _delete_row(self, title_edit):
         for row in range(self.table.rowCount()):
@@ -484,7 +542,12 @@ class DocumentEditor(UnsavedChanges, QWidget):
 
     def _update_postal_code_validator(self):
         german = self._customer_country().upper() == "DE"
-        self.postalCodeEdit.setValidator(german_postal_code_validator(self) if german else postal_code_validator(self))
+        # Created once: a new validator on every opened document piled up as children of the editor
+        validator = self._postal_code_validators.get(german)
+        if validator is None:
+            validator = self._postal_code_validators[german] = \
+                german_postal_code_validator(self) if german else postal_code_validator(self)
+        self.postalCodeEdit.setValidator(validator)
 
     def save(self):
         items = self.collect_items()
