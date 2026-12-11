@@ -45,12 +45,8 @@ class _MouseNavigation(QObject):
             cls._instance = cls(QApplication.instance())
         instance = cls._instance
         instance._window = weakref.ref(window)
-        handle = window.windowHandle()
-        if handle is None:
-            # No native window yet (not expected for the frameless window): fall back to the whole application
-            QApplication.instance().installEventFilter(instance)
-        else:
-            handle.installEventFilter(instance)
+        window.winId()  # creates the QWindow if it does not exist yet
+        window.windowHandle().installEventFilter(instance)
         return instance
 
     def __init__(self, parent):
@@ -105,8 +101,8 @@ class MainWindow(FluentWindow):
         self._history_pos = 0
         self._navigating = False
         self.stackedWidget.currentChanged.connect(self._remember_tab)
-        # A separate filter object: the application calls it for every event, also while a window is being
-        # destroyed; it touches the window only for the two mouse buttons
+        # A separate filter object: it may still be called while the window is being destroyed; it touches the
+        # window only for the two mouse buttons
         self._mouse_navigation = _MouseNavigation.attach(self)
 
         self.updates = UpdateNotifier(self)

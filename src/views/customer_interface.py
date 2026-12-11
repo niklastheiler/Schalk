@@ -6,11 +6,12 @@ from src.utils.signal_bus import SignalBus
 from src.utils.validation import contact_problems, german_postal_code_validator, phone_validator, postal_code_validator
 from src.views.common import Column, ListPage, UnsavedChanges, ask_discard_changes, confirm, make_scrollable, notify_error, notify_success
 from src.views.invoice_interface import add_action
+# Only needed when a customer is saved
+lazy from stdnum.eu import vat as stdnum_vat
 
 
 def customer_problems(values: dict) -> list:
     """Checks the fields an e-invoice validator would reject; values are changed to their normalized form."""
-    from stdnum.eu import vat as stdnum_vat
     problems = []
     values["country"] = (values.get("country") or "DE").upper()
     if len(values["country"]) != 2 or not values["country"].isalpha():

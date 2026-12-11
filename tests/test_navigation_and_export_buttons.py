@@ -90,9 +90,20 @@ def test_tables_show_grid_lines(window, qapp):
 
 
 def test_cells_are_filled_evenly(window, qapp):
-    """No zebra stripes and no rounded, inset rows next to the grid lines."""
-    table = window.invoice_interface.list_page.table
-    assert not table.alternatingRowColors() and table.delegate.margin == 0
-    status_delegate = next(d for i in range(table.model().columnCount())
-                           if (d := table.itemDelegateForColumn(i)) is not None)
-    assert status_delegate.margin == 0
+    """No zebra stripes and no rounded, inset rows next to the grid lines: the selection fills the whole row."""
+    c = window.db_controller
+    customer_id = c.add_customer(company_name="Kunde", address="A 1", postal_code="1", city="B")
+    c.create_invoice(customer_id, DAY, DAY, ITEM)
+    window.switchTo(window.invoice_interface)
+    page = window.invoice_interface.list_page
+    page.refresh()
+    table = page.table
+    assert not table.alternatingRowColors()
+    table.selectRow(0)
+    qapp.processEvents()
+    image = table.viewport().grab().toImage()
+    top, height = table.rowViewportPosition(0), table.rowHeight(0)
+    # Left padding of the first cell (right of the selection indicator, left of the text)
+    middle = image.pixelColor(10, top + height // 2)
+    assert middle != image.pixelColor(10, top + height + 5)  # shaded, unlike the empty area below the row
+    assert image.pixelColor(10, top) == middle and image.pixelColor(10, top + height - 2) == middle

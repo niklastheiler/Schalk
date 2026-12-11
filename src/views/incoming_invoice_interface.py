@@ -10,14 +10,14 @@ from qfluentwidgets import (BodyLabel, FluentIcon as FIF, LineEdit, MessageBoxBa
 from src.controllers.db_controller import DBController
 from src.utils import paths
 from src.utils.archive import is_pdf
-from typing import TYPE_CHECKING
 from src.utils.signal_bus import SignalBus
 from src.views.common import COLOR_GREY, archived_path, Column, ListPage, confirm, fmt_date, fmt_money, notify_error, notify_success, open_document
 from src.views.date_picker import GermanDatePicker
 from src.views.invoice_interface import add_action
-
-if TYPE_CHECKING:  # the e-invoice parser (lxml, saxonche) is imported on first use
-    from src.utils.einvoice_parser import EInvoiceData
+# Document libraries: loaded on first use, they took about a second at start (PEP 810)
+lazy from src.utils.einvoice_parser import EInvoiceData, read_einvoice, to_html
+lazy from src.utils.einvoice_validation import check_received
+lazy from src.utils.pdf_text_guess import guess_from_pdf
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +29,7 @@ class IncomingInvoiceDialog(MessageBoxBase):
     MAX_NOTES = 6
     NOTES_HEIGHT = 110
 
-    def __init__(self, parent, amount: float, date_obj, description: str, einvoice: "EInvoiceData" = None, notes: list = (),
+    def __init__(self, parent, amount: float, date_obj, description: str, einvoice: EInvoiceData = None, notes: list = (),
                  supplier: str = "", number: str = ""):
         super().__init__(parent)
         self.viewLayout.setSpacing(10)
@@ -128,8 +128,7 @@ class IncomingInvoiceDialog(MessageBoxBase):
 class EInvoiceViewer(QDialog):
     """Human readable view of a received e-invoice (pure XML cannot be read otherwise)."""
 
-    def __init__(self, data: "EInvoiceData", original_path: str, parent=None):
-        from src.utils.einvoice_parser import to_html
+    def __init__(self, data: EInvoiceData, original_path: str, parent=None):
         super().__init__(parent)
         self.setWindowTitle(f"E-Rechnung {data.number}")
         self.resize(820, 760)
@@ -214,7 +213,6 @@ class IncomingInvoiceInterface(ListPage):
             self.show_einvoice_data(invoice)
 
     def show_einvoice_data(self, invoice):
-        from src.utils.einvoice_parser import read_einvoice
         path = self._archived_path(invoice)
         if not path:
             return
@@ -236,9 +234,6 @@ class IncomingInvoiceInterface(ListPage):
                 notify_success(self, "Storniert", "Rechnung storniert.")
 
     def upload(self):
-        from src.utils.einvoice_parser import read_einvoice
-        from src.utils.einvoice_validation import check_received
-        from src.utils.pdf_text_guess import guess_from_pdf
         filepaths, _ = QFileDialog.getOpenFileNames(self, "Rechnungen auswählen", paths.downloads_dir(), "Rechnungen als PDF oder XRechnung (*.pdf *.xml)")
         imported = 0
         for filepath in filepaths:

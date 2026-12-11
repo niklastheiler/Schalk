@@ -13,6 +13,8 @@ from src.utils.app_logging import install_excepthook, setup_logging
 from src.utils.signal_bus import SignalBus
 from src.utils.translations import install_german_translations
 from src.version import APP_NAME, APP_VERSION
+# Document libraries: loaded on first use, they took about a second at start (PEP 810)
+lazy from src.utils.invoice_documents import archive_invoice_document, validate_invoice
 
 logger = logging.getLogger(__name__)
 APP_ID = "Schalk.Rechnungsprogramm"
@@ -78,18 +80,11 @@ def _validate_with_wait_cursor(db_controller, invoice):
     Saxon holds the Python interpreter lock while compiling, which froze the window right after the start
     (after an update long enough for Windows to grey it out as "not responding").
     """
-    from src.utils.invoice_documents import validate_invoice
     QApplication.setOverrideCursor(Qt.WaitCursor)
     try:
         return validate_invoice(db_controller, invoice)
     finally:
         QApplication.restoreOverrideCursor()
-
-
-def _archive_invoice_document(db_controller, invoice_id):
-    # Imported on first use: the PDF and e-invoice libraries take about a second to load
-    from src.utils.invoice_documents import archive_invoice_document
-    return archive_invoice_document(db_controller, invoice_id)
 
 
 def archive_folders() -> tuple:
@@ -133,7 +128,7 @@ def main():
         return 1
     db_controller = DBController(db_manager)
 
-    db_controller.archiver = lambda invoice_id: _archive_invoice_document(db_controller, invoice_id)
+    db_controller.archiver = lambda invoice_id: archive_invoice_document(db_controller, invoice_id)
     db_controller.einvoice_validator = lambda invoice: _validate_with_wait_cursor(db_controller, invoice)
 
     from src.views.main_window import MainWindow

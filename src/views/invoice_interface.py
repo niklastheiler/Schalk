@@ -11,6 +11,8 @@ from src.views.common import (COLOR_GREEN, COLOR_GREY, COLOR_RED, COLOR_YELLOW, 
                               fmt_money, notify_error, notify_success, open_document, show_message, ask_discard_changes)
 from src.views.date_picker import GermanDatePicker
 from src.views.invoice_editor import InvoiceEditor
+# Document libraries: loaded on first use, they took about a second at start (PEP 810)
+lazy from src.utils.invoice_documents import build_invoice_pdf, export_xrechnung
 
 logger = logging.getLogger(__name__)
 
@@ -191,7 +193,6 @@ class InvoiceInterface(QWidget):
 
     # --- Documents ---
     def _pdf_path(self, invoice_id):
-        from src.utils.invoice_documents import build_invoice_pdf
         invoice = self.db_controller.get_invoice(invoice_id)
         try:
             return invoice, build_invoice_pdf(self.db_controller, invoice)
@@ -228,7 +229,6 @@ class InvoiceInterface(QWidget):
         notify_success(self, "PDF gespeichert", target)
 
     def export_xrechnung(self, invoice_id):
-        from src.utils.invoice_documents import export_xrechnung
         invoice = self.db_controller.get_invoice(invoice_id)
         target, _ = QFileDialog.getSaveFileName(self, "XRechnung speichern unter", paths.desktop_path(f"XRechnung_{invoice.invoice_number}.xml"), "XML (*.xml)")
         if not target:

@@ -3,6 +3,7 @@ Building blocks shared by all pages: virtual table model (no widgets per row, so
 thousands of records stay fluid), filter proxy, list page base class and message helpers.
 """
 import logging
+import functools
 import math
 import operator
 import os
@@ -135,15 +136,10 @@ class _IconImages:
         painter.setWorldTransform(QTransform())
 
 
-_ARROW_RENDERERS = {}
-
-
-def _arrow_renderer() -> QSvgRenderer:
-    path = FIF.ARROW_DOWN.path()
-    renderer = _ARROW_RENDERERS.get(path)
-    if renderer is None:
-        renderer = _ARROW_RENDERERS[path] = QSvgRenderer(path)
-    return renderer
+@functools.lru_cache(maxsize=None)
+def _svg_renderer(path: str) -> QSvgRenderer:
+    """One renderer per SVG file (the arrow differs between light and dark theme)."""
+    return QSvgRenderer(path)
 
 
 class GridTableView(TableView):
@@ -152,16 +148,16 @@ class GridTableView(TableView):
     a thin frame around the rows. Drawn by the table itself: a style sheet or style of its own would interfere
     with the one of the UI library.
 
-    The cells of a RecordTableModel are painted here too, in one pass per frame: through the item delegates every
-    cell cost some 40 calls between Qt and Python (paint, initStyleOption and a dozen data() calls, each mapped
-    through the filter proxy) and a full repaint of a list took 50-70 ms, longer than three frames of a page
-    transition. The result is pixel for pixel what TableItemDelegate (flat cells, see _flat_cells) with the
-    table style sheet draws; the delegates stay for the drop-down editor, tooltips and size hints.
+    Made for a RecordTableModel behind a filter proxy (ListPage). Its cells are painted here too, in one pass per
+    frame: through the item delegates every cell cost some 40 calls between Qt and Python (paint, initStyleOption
+    and a dozen data() calls, each mapped through the filter proxy) and a full repaint of a list took 50-70 ms,
+    longer than three frames of a page transition. The look is that of TableItemDelegate with flat cells (row
+    backgrounds up to the grid lines) and the table style sheet; the delegates only provide the hover and
+    selection state, the drop-down editor and the tooltips.
     """
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        _flat_cells(self.delegate)
         # Width 0: cosmetic pens, exactly one screen pixel at every display scaling (125 % would give 1 or 2)
         self._row_pen = QPen(QColor(GRID_COLOR), 0)
         self._column_pen = QPen(QColor(GRID_COLUMN_COLOR), 0)
@@ -173,10 +169,6 @@ class GridTableView(TableView):
         self._icons = _IconImages()
         # One even fill: the lines separate the rows, stripes are not needed (colours mark state and selection)
         self.setAlternatingRowColors(False)
-
-    def setItemDelegateForColumn(self, column: int, delegate):
-        _flat_cells(delegate)
-        super().setItemDelegateForColumn(column, delegate)
 
     def showGrid(self) -> bool:
         return True
@@ -241,16 +233,11 @@ class GridTableView(TableView):
             return
         rows, columns, right, bottom = body
         proxy = self.model()
-        source = proxy.sourceModel() if isinstance(proxy, QSortFilterProxyModel) else None
+        source = proxy.sourceModel()
         painter = QPainter(self.viewport())
         # White surface under the rows; hover, selection and row colours are drawn on top of it
         painter.fillRect(0, 0, right + 1, bottom + 1, self._surface)
-        if isinstance(source, RecordTableModel):
-            self._paint_records(painter, event, proxy, source, rows, columns, bottom)
-        else:
-            painter.end()
-            super().paintEvent(event)  # other models: the delegates paint the cells
-            painter = QPainter(self.viewport())
+        self._paint_records(painter, event, proxy, source, rows, columns, bottom)
         self._paint_grid(painter, rows, columns, right, bottom)
         painter.end()
 
@@ -287,7 +274,7 @@ class GridTableView(TableView):
     def _paint_records(self, painter: QPainter, event, proxy, source: "RecordTableModel", rows: int, columns: int,
                        bottom: int):
         """
-        The visible cells as TableItemDelegate (flat) + QStyledItemDelegate + the table style sheet draw them:
+        The visible cells as TableItemDelegate (flat) + QStyledItemDelegate + the table style sheet drew them:
         row background (row colour, otherwise the shade of hover/press/selection), selection indicator, text in
         the font of the delegate, aligned and elided like QCommonStyle does it, and the icons of the drop-down
         and action columns.
@@ -330,6 +317,10 @@ class GridTableView(TableView):
         device = painter.deviceTransform()
         inverse = device.inverted()[0]
         columns_of = source.columns
+        # Same for every cell of this paint: looked up once (each is a round trip through the config)
+        arrow_path = FIF.ARROW_DOWN.path()
+        arrow_renderer = functools.partial(_svg_renderer, arrow_path)
+        accent = themeColor().name()
         delegates = {column: self.itemDelegateForColumn(column) for column, _, _ in cells}
         icons = []
         for row in sorted(dirty_rows):
@@ -359,17 +350,16 @@ class GridTableView(TableView):
                 spec = columns_of[column]
                 hidden = False
                 if spec.choices:
-                    editing = getattr(delegates[column], "_editing", None)
-                    hidden = editing is not None and editing.isValid() and editing.row() == row and editing.column() == column
+                    hidden = delegates[column]._is_editing(proxy.index(row, column))
                     if not hidden and spec.choices(record):
                         center_y = y + (h - 1) // 2  # QRect.center()
-                        icons.append((FIF.ARROW_DOWN.path(), _arrow_renderer, QRectF(x + w - 21, center_y - 4, 9, 9)))
+                        icons.append((arrow_path, arrow_renderer, QRectF(x + w - 21, center_y - 4, 9, 9)))
                 elif spec.icon_svg:
                     enabled = spec.is_enabled(record)
                     delegate = delegates[column]
                     half = ACTION_ICON_SIZE / 2
-                    icons.append(((column, themeColor().name() if enabled else DISABLED_ICON_COLOR),
-                                  lambda delegate=delegate, enabled=enabled: delegate._renderer(enabled),
+                    icons.append(((column, accent if enabled else DISABLED_ICON_COLOR),
+                                  functools.partial(delegate._renderer, enabled),
                                   QRectF(x + w / 2 - half, y + h / 2 - half, ACTION_ICON_SIZE, ACTION_ICON_SIZE)))
                 text = row_texts[column]
                 available = w - 2 * margin
@@ -392,21 +382,6 @@ class GridTableView(TableView):
                 painter.drawText(QPointF(x + margin + layout[1], baseline), layout[0])
         for key, renderer, rect in icons:
             self._icons.draw(painter, key, renderer, rect, device, inverse)
-
-
-def _flat_cells(delegate):
-    """
-    Row backgrounds (hover, selection, colours) fill the whole cell up to the grid lines, instead of the
-    rounded, inset rows of the UI library that looked uneven next to the lines.
-    """
-    if not hasattr(delegate, "_drawBackground"):
-        return
-    delegate.margin = 0
-
-    def draw_background(painter, option, index):
-        painter.setRenderHint(QPainter.Antialiasing, False)
-        painter.drawRect(option.rect)
-    delegate._drawBackground = draw_background
 
 
 def use_classic_scrollbars(view):
@@ -712,28 +687,14 @@ class ChoiceDelegate(TableItemDelegate):
     def __init__(self, column: Column, table):
         super().__init__(table)
         self.column = column
-        self._row_state = table.delegate # tracks hover/selection for the whole row
-        self._editing = None # cell whose combo box is open; its text must not shine through
+        self._editing = None # cell whose combo box is open; GridTableView hides its text and arrow
 
     def _choices(self, index) -> list:
         record = index.data(RECORD_ROLE)
         return self.column.choices(record) if record is not None else []
 
-    def paint(self, painter, option, index):
-        state = self._row_state
-        self.hoverRow, self.pressedRow, self.selectedRows = state.hoverRow, state.pressedRow, state.selectedRows
-        super().paint(painter, option, index)
-        if not self._is_editing(index) and self._choices(index):
-            rect = option.rect
-            FIF.ARROW_DOWN.render(painter, QRectF(rect.right() - 20, rect.center().y() - 4, 9, 9))
-
     def _is_editing(self, index) -> bool:
         return self._editing is not None and self._editing.isValid() and self._editing == QPersistentModelIndex(index)
-
-    def initStyleOption(self, option, index):
-        super().initStyleOption(option, index)
-        if self._is_editing(index):
-            option.text = ""
 
     def destroyEditor(self, editor, index):
         self._editing = None
@@ -792,13 +753,11 @@ DISABLED_ICON_COLOR = "#B4B4B4"
 
 
 class ActionDelegate(TableItemDelegate):
-    """Draws a clickable icon in every cell of one column; ListPage handles the click."""
+    """A clickable icon in every cell of one column (GridTableView draws it); ListPage handles the click."""
 
     def __init__(self, column, table):
         super().__init__(table)
-        self._column = column
         self._svg = column.icon_svg
-        self._row_state = table.delegate # tracks hover/selection for the whole row
         self._renderers = {} # color -> QSvgRenderer
 
     def _renderer(self, enabled: bool = True) -> QSvgRenderer:
@@ -807,15 +766,6 @@ class ActionDelegate(TableItemDelegate):
         if renderer is None:
             renderer = self._renderers[color] = QSvgRenderer(QByteArray(self._svg.format(color=color).encode()))
         return renderer
-
-    def paint(self, painter, option, index):
-        state = self._row_state
-        self.hoverRow, self.pressedRow, self.selectedRows = state.hoverRow, state.pressedRow, state.selectedRows
-        super().paint(painter, option, index)
-        center = QRectF(option.rect).center()
-        half = ACTION_ICON_SIZE / 2
-        enabled = self._column.is_enabled(index.data(RECORD_ROLE))
-        self._renderer(enabled).render(painter, QRectF(center.x() - half, center.y() - half, ACTION_ICON_SIZE, ACTION_ICON_SIZE))
 
 
 class RecordFilterProxy(QSortFilterProxyModel):
@@ -859,6 +809,7 @@ class ListPage(QWidget):
         super().__init__(parent)
         self._dirty = True
         self._refresh_scheduled = False
+        self._shown_records = None  # the records of the last refresh, see refresh()
         self.date_of = date_of
 
         self.vBoxLayout = QVBoxLayout(self)
@@ -1060,8 +1011,7 @@ class ListPage(QWidget):
         self._refresh_scheduled = False
         self._dirty = False
         records = self.records()
-        previous = getattr(self, "_shown_records", None)
-        self._shown_records = list(records)
+        previous, self._shown_records = self._shown_records, list(records)
         if previous is not None and len(previous) == len(records) and all(map(operator.is_, previous, records)):
             # The very same record objects (changed records arrive as new objects from the controller): no model
             # reset, sorting and filtering; only states shown outside the texts (e.g. row colours) are repainted
