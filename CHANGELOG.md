@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.0.1
+
+- Prüfregeln für E-Rechnungen aktualisiert (EN16931 1.3.17, XRechnung 3.0.2, Mustang 2.27.0)
+- Abhängigkeiten aktualisiert (Dependabot): Bump the python-packages group with 3 updates
+
 ## 1.7
 
 - Noch schnellerer Programmstart: die Startseite erscheint sofort, die übrigen Reiter werden danach in der Reihenfolge der Seitenleiste vorbereitet
