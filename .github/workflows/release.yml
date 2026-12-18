@@ -38,6 +38,10 @@ jobs:
           }
           "TAG=$tag" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
 
+      # For the tests in build.bat; the schemas are neither in the repository nor in the program (terms of use)
+      - name: DATEV-Schemas laden
+        run: python tools/datev_schemas.py
+
       - name: Tests und EXE bauen
         shell: cmd
         run: build.bat
