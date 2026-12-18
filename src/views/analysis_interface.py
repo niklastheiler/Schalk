@@ -56,7 +56,7 @@ class ChartCard(CardWidget):
             axis_x.append(name, i + 1)
         axis_x.setRange(1, 12)
 
-        values = [v for data in series_data.values() for v in data] or [0]
+        values = [v for data in series_data.values() for v in data if v is not None] or [0]
         min_val, max_val = min(0, min(values)), max(values)
         for name, data in series_data.items():
             series = QLineSeries()
@@ -65,7 +65,10 @@ class ChartCard(CardWidget):
             pen.setWidth(3)
             series.setPen(pen)
             for month, value in enumerate(data, 1):
-                series.append(month, value)
+                if value is not None:
+                    series.append(month, value)
+            # A single month is no line
+            series.setPointsVisible(None in data)
             self.chart.addSeries(series)
 
         step = _nice_step(max_val - min_val)
@@ -92,7 +95,7 @@ class AnalysisInterface(QWidget):
         self.db_controller = db_controller
         self._dirty = True
         bus = SignalBus.get()
-        for signal in (bus.invoicesChanged, bus.cashbookChanged, bus.incomingInvoicesChanged):
+        for signal in (bus.invoicesChanged, bus.cashbookChanged, bus.incomingInvoicesChanged, bus.bankStatementsChanged):
             signal.connect(self._mark_dirty)
 
         layout = QVBoxLayout(self)
@@ -111,7 +114,14 @@ class AnalysisInterface(QWidget):
         self.invoiceCard = ChartCard("Rechnungsübersicht (brutto)", self)
         self.cashbookCard = ChartCard("Kassenbestand (Monatsende)", self)
         layout.addWidget(self.invoiceCard, 1)
-        layout.addWidget(self.cashbookCard, 1)
+        # A chart of its own, not added to the invoices: a paid invoice is on the statement as well
+        self.bankCard = ChartCard("Geschäftskonto (Kontoauszüge)", self)
+        # Side by side: three charts below each other need more height than a small screen has
+        row = QHBoxLayout()
+        row.setSpacing(16)
+        row.addWidget(self.bankCard, 1)
+        row.addWidget(self.cashbookCard, 1)
+        layout.addLayout(row, 1)
 
     def _mark_dirty(self):
         self._dirty = True
@@ -130,6 +140,9 @@ class AnalysisInterface(QWidget):
         years.update(i.invoice_date.year for i in c.get_invoices())
         years.update(i.date.year for i in c.get_incoming_invoices())
         years.update(e.entry_date.year for e in c.get_cashbook_entries())
+        statements = [s for s in c.get_bank_statements(include_cancelled=False) if s.has_numbers]
+        years.update(year for s in statements for year in range(s.start_date.year, s.end_date.year + 1))
+        self.bankCard.setVisible(bool(statements))
         current = self.yearCombo.currentText()
         self.yearCombo.blockSignals(True)
         self.yearCombo.clear()
@@ -171,3 +184,7 @@ class AnalysisInterface(QWidget):
             {"Zahlungseingänge Kundenrechnungen": paid, "Lieferantenrechnungen": supplier, "Sonstige Rechnungen": other},
             {"Zahlungseingänge Kundenrechnungen": "#009688", "Lieferantenrechnungen": "#F44336", "Sonstige Rechnungen": "#FF9800"})
         self.cashbookCard.setup_chart({"Kassenbestand": balance}, {"Kassenbestand": "#2196F3"})
+        income, expenses, account = c.bank_overview(year)
+        self.bankCard.setup_chart(
+            {"Eingänge": income, "Ausgänge": expenses, "Kontostand (Monatsende)": account},
+            {"Eingänge": "#009688", "Ausgänge": "#F44336", "Kontostand (Monatsende)": "#2196F3"})

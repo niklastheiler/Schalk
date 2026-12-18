@@ -532,6 +532,10 @@ def show_message(parent, title: str, text: str):
     box.exec()
 
 
+MONTH_NAMES = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
+               "November", "Dezember"]
+
+
 # --- Table model ---
 @dataclass
 class Column:
@@ -972,11 +976,6 @@ class ListPage(QWidget):
         pass
 
     # --- Helpers for subclasses ---
-    def set_export_enabled(self, button, enabled: bool, reason: str):
-        """Greys out an export button with nothing to export; the tooltip says why."""
-        button.setEnabled(enabled)
-        button.setToolTip("" if enabled else reason)
-
     def add_header_button(self, text: str, slot, primary: bool = False):
         button = (PrimaryPushButton if primary else PushButton)(text, self)
         button.clicked.connect(slot)

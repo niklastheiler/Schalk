@@ -26,6 +26,7 @@ APP_DATA_DIR = os.path.join(DATA_DIR, "app_data")
 ASSETS_DIR = os.path.join(DATA_DIR, "assets")
 
 INCOMING_INVOICES_DIR = os.path.join(APP_DATA_DIR, "incoming_invoices")
+BANK_STATEMENTS_DIR = os.path.join(APP_DATA_DIR, "bank_statements")
 RECEIPTS_DIR = os.path.join(ASSETS_DIR, "receipts")
 INVOICE_ARCHIVE_DIR = os.path.join(APP_DATA_DIR, "archive", "invoices")
 REMINDER_ARCHIVE_DIR = os.path.join(APP_DATA_DIR, "archive", "reminders")

@@ -58,6 +58,13 @@ def _check(controller):
     export_xrechnung(controller, invoice, target)
     if read_einvoice(target).number != invoice.invoice_number:
         raise AssertionError("XRechnung kann nicht wieder gelesen werden")
+    # DATEV export
+    from src.utils.datev_generator import OUTGOING, DatevGenerator
+    controller.record_payment(invoice_id, day)
+    result = DatevGenerator(controller).export({OUTGOING: [controller.get_invoice_header(invoice_id)]},
+                                               os.path.join(paths.DATA_DIR, "datev.zip"))
+    if result.count != 1 or result.skipped:
+        raise AssertionError(f"DATEV-Export: {result.skipped}")
     create_backup(controller.db.snapshot(), os.path.join(paths.DATA_DIR, "test.backup"), {"app_data": paths.APP_DATA_DIR})
     problems = controller.verify_integrity(check_files=True)
     if problems:

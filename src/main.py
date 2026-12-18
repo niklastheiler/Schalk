@@ -88,7 +88,8 @@ def _validate_with_wait_cursor(db_controller, invoice):
 
 
 def archive_folders() -> tuple:
-    return paths.INVOICE_ARCHIVE_DIR, paths.REMINDER_ARCHIVE_DIR, paths.INCOMING_INVOICES_DIR, paths.RECEIPTS_DIR
+    return (paths.INVOICE_ARCHIVE_DIR, paths.REMINDER_ARCHIVE_DIR, paths.INCOMING_INVOICES_DIR, paths.RECEIPTS_DIR,
+            paths.BANK_STATEMENTS_DIR)
 
 
 def _protect_archives_in_background():

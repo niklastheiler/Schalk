@@ -15,7 +15,8 @@ from typing import Callable, Dict, Iterable, List, Optional, Tuple
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.orm import Session, selectinload
-from src.models.database import DatabaseManager, Setting, Customer, Invoice, InvoiceItem, Quote, QuoteItem, CashbookEntry, DocumentHistory, IncomingInvoice, Payment
+from src.models.database import DatabaseManager, Setting, Customer, Invoice, InvoiceItem, Quote, QuoteItem, CashbookEntry, DocumentHistory, IncomingInvoice, Payment, \
+    BankStatement, BankTransaction
 from src.utils.signal_bus import SignalBus
 from src.utils.calculations import calculate_totals, item_total, round_money
 from src.utils.text import fmt_money
@@ -47,7 +48,7 @@ UNPAID_STATUSES = ("Offen", "Überfällig")
 DEFAULT_PAYMENT_TERMS = 14
 NO_ITEMS_MESSAGE = "Rechnungen und Angebote benötigen mindestens eine Position mit Bezeichnung."
 # Technical settings whose changes are not worth a history entry
-UNLOGGED_SETTINGS = {"last_backup"}
+UNLOGGED_SETTINGS = {"last_backup", "datev_export_dir"}
 # Statuses a new or edited draft may get; every later status is set by update_invoice_status / record_payment
 EDITOR_STATUSES = ("Entwurf", "Offen")
 INVOICE_NUMBER_PATTERN = re.compile(r"RE(\d{4})\d{2}(\d+)")
@@ -148,6 +149,7 @@ class DBController:
             "customers": _EntityCache(Customer, lambda c: (c.display_name.lower(), c.id), False, "customersChanged"),
             "cashbook": _EntityCache(CashbookEntry, lambda e: (e.entry_date, e.id), True, "cashbookChanged"),
             "incoming": _EntityCache(IncomingInvoice, lambda i: (i.date, i.id), True, "incomingInvoicesChanged"),
+            "bank": _EntityCache(BankStatement, lambda s: (s.end_date, s.id), True, "bankStatementsChanged"),
         }
         with self.get_session() as session:
             self._settings = {s.key: s.value for s in session.query(Setting).all()}
@@ -1426,6 +1428,12 @@ class DBController:
                 return invoice
         return None
 
+    def datev_exported(self) -> set:
+        """{(document type, id)} of everything that already went to the tax advisor with a DATEV export."""
+        with self.get_session() as session:
+            return {tuple(row) for row in session.query(DocumentHistory.document_type, DocumentHistory.document_id).filter(
+                DocumentHistory.action == "DATEV Export")}
+
     def cancel_incoming_invoice(self, invoice_id: int, user: str = None) -> bool:
         """GoBD: received invoices and their files are retained; they are only marked as cancelled."""
         with self.get_session() as session:
@@ -1436,6 +1444,103 @@ class DBController:
             self._log(session, "IncomingInvoice", invoice_id, "Storniert", user)
             self._commit(session, incoming=[invoice_id])
             return True
+
+    # --- Bank statements ---
+    def get_bank_statements(self, include_cancelled: bool = True) -> List[BankStatement]:
+        return [s for s in self._caches["bank"].sorted() if include_cancelled or not s.cancelled_at]
+
+    def get_bank_statement(self, statement_id: int) -> Optional[BankStatement]:
+        return self._caches["bank"].by_id.get(statement_id)
+
+    def _check_bank_statement(self, account: str, start: datetime, end: datetime, file_hash: str, own_id: int = None):
+        """A day covered by two statements would be counted twice."""
+        if start > end:
+            raise ValueError("Der Zeitraum endet vor seinem Beginn.")
+        for other in self.get_bank_statements(include_cancelled=False):
+            if other.id == own_id:
+                continue
+            if other.file_hash == file_hash:
+                raise ValueError(f"Dieser Kontoauszug ist schon gespeichert ({other.period}).")
+            if other.start_date <= end and start <= other.end_date and (not account or not other.account or other.account == account):
+                raise ValueError(f"Der Zeitraum überschneidet sich mit dem Kontoauszug {other.period}. "
+                                 "Bitte den Zeitraum ändern oder den anderen Kontoauszug zuerst stornieren.")
+
+    @staticmethod
+    def _set_bank_numbers(entry: BankStatement, data):
+        entry.opening_balance = float(data.opening) if data.bookings else None
+        entry.closing_balance = float(data.closing) if data.bookings else None
+        entry.transactions = [BankTransaction(booking_date=datetime.combine(b.day, datetime.min.time()), amount=float(b.amount),
+                                              description=b.text[:500]) for b in data.bookings]
+
+    @staticmethod
+    def _bank_result(data) -> str:
+        if not data.bookings:
+            return "Zahlen nicht auslesbar, nur das PDF gespeichert"
+        return f"{len(data.bookings)} Buchungen ausgelesen, Kontostand stimmt"
+
+    def add_bank_statement(self, source_path: str, data, start: datetime, end: datetime, user: str = None) -> int:
+        """data: what read_statement found in the PDF; the period is confirmed by the user."""
+        if not is_pdf(source_path):
+            raise ValueError("Kontoauszüge müssen als PDF vorliegen.")
+        self._check_bank_statement(data.account, start, end, file_sha256(source_path))
+        file_path, file_hash = archive_file(source_path, paths.BANK_STATEMENTS_DIR, extension=".pdf")
+        with self.get_session() as session:
+            entry = BankStatement(account=data.account or None, start_date=start, end_date=end, file_path=file_path,
+                                  file_hash=file_hash)
+            self._set_bank_numbers(entry, data)
+            session.add(entry)
+            session.flush()
+            entry_id = entry.id
+            self._log(session, "BankStatement", entry_id, "Created", user)
+            self._log(session, "BankStatement", entry_id, self._bank_result(data), user)
+            self._commit(session, bank=[entry_id])
+            return entry_id
+
+    def update_bank_numbers(self, statement_id: int, data, user: str = None):
+        """The archived PDF was read again, e.g. because a newer version of Schalk knows its layout."""
+        stored = self.get_bank_statement(statement_id)
+        if not stored or stored.cancelled_at or not data.bookings:
+            return
+        start, end = (datetime.combine(d, datetime.min.time()) for d in (data.start, data.end))
+        self._check_bank_statement(data.account, start, end, stored.file_hash, own_id=statement_id)
+        with self.get_session() as session:
+            entry = session.get(BankStatement, statement_id)
+            entry.account, entry.start_date, entry.end_date = data.account or entry.account, start, end
+            self._set_bank_numbers(entry, data)
+            self._log(session, "BankStatement", statement_id, self._bank_result(data), user)
+            self._commit(session, bank=[statement_id])
+
+    def cancel_bank_statement(self, statement_id: int, user: str = None) -> bool:
+        with self.get_session() as session:
+            entry = session.get(BankStatement, statement_id)
+            if not entry or entry.cancelled_at:
+                return False
+            entry.cancelled_at = datetime.now(timezone.utc)
+            self._log(session, "BankStatement", statement_id, "Storniert", user)
+            self._commit(session, bank=[statement_id])
+            return True
+
+    def bank_overview(self, year: int) -> Tuple[list, list, list]:
+        """
+        Per month: money received, money spent (positive) and balance at the end of the month or of the statement.
+        None for months without a statement: unknown is not zero.
+        """
+        income, expenses = [None] * 12, [None] * 12
+        balances = [{} for _ in range(12)] # {account: balance}
+        for statement in reversed(self.get_bank_statements(include_cancelled=False)): # oldest first
+            if not statement.has_numbers:
+                continue
+            for month in range(1, 13):
+                key = (year, month)
+                if not (statement.start_date.year, statement.start_date.month) <= key <= (statement.end_date.year, statement.end_date.month):
+                    continue
+                amounts = [t.amount for t in statement.transactions if (t.booking_date.year, t.booking_date.month) == key]
+                i = month - 1
+                income[i] = round_money((income[i] or 0.0) + sum(a for a in amounts if a > 0))
+                expenses[i] = round_money((expenses[i] or 0.0) - sum(a for a in amounts if a < 0))
+                balances[i][statement.account] = statement.opening_balance + sum(
+                    t.amount for t in statement.transactions if (t.booking_date.year, t.booking_date.month) <= key)
+        return income, expenses, [round_money(sum(b.values())) if b else None for b in balances]
 
     # --- GoBD integrity check ---
     def verify_integrity(self, check_files: bool = True) -> List[str]:
@@ -1538,4 +1643,7 @@ class DBController:
         for inv in session.query(IncomingInvoice).order_by(IncomingInvoice.id).all():
             if not verify_file(paths.resolve(inv.file_path), inv.file_hash):
                 problems.append(f"Eingangsrechnung '{inv.description}' ({inv.date.strftime('%d.%m.%Y')}): Datei fehlt oder wurde verändert.")
+        for statement in session.query(BankStatement).order_by(BankStatement.id).all():
+            if not verify_file(paths.resolve(statement.file_path), statement.file_hash):
+                problems.append(f"Kontoauszug {statement.period}: Datei fehlt oder wurde verändert.")
         return problems

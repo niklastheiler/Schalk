@@ -3,13 +3,14 @@ import shutil
 from datetime import datetime, timezone
 from PySide6.QtCore import QDate
 from PySide6.QtWidgets import QFileDialog, QStackedWidget, QVBoxLayout, QWidget
-from qfluentwidgets import Action, BodyLabel, ComboBox, FluentIcon as FIF, MessageBoxBase, RoundMenu, SubtitleLabel
+from qfluentwidgets import Action, BodyLabel, FluentIcon as FIF, MessageBoxBase, RoundMenu, SubtitleLabel
 from src.controllers.db_controller import UNPAID_STATUSES, DBController, GoBDError
 from src.utils import paths
 from src.utils.signal_bus import SignalBus
 from src.views.common import (COLOR_GREEN, COLOR_GREY, COLOR_RED, COLOR_YELLOW, PDF_SVG, Column, ListPage, confirm, fmt_date,
                               fmt_money, notify_error, notify_success, open_document, show_message, ask_discard_changes)
 from src.views.date_picker import GermanDatePicker
+from src.views.datev_interface import warn_if_exported
 from src.views.invoice_editor import InvoiceEditor
 # Document libraries: loaded on first use, they took about a second at start (PEP 810)
 lazy from src.utils.invoice_documents import build_invoice_pdf, export_xrechnung
@@ -25,16 +26,6 @@ def add_action(menu: RoundMenu, icon, text: str, slot):
     action = Action(icon, text, menu)
     action.triggered.connect(slot)
     menu.addAction(action)
-
-
-class MonthDialog(MessageBoxBase):
-    def __init__(self, title: str, months: list, parent=None):
-        super().__init__(parent)
-        self.viewLayout.addWidget(SubtitleLabel(title, self))
-        self.monthCombo = ComboBox(self)
-        self.monthCombo.addItems(months)
-        self.viewLayout.addWidget(self.monthCombo)
-        self.widget.setMinimumWidth(350)
 
 
 class PaymentDialog(MessageBoxBase):
@@ -78,13 +69,7 @@ class InvoiceListPage(ListPage):
         ]
         super().__init__("Kundenrechnungen", columns, (SignalBus.get().invoicesChanged, SignalBus.get().customersChanged),
                          date_of=lambda i: i.invoice_date, row_color=self._row_color, parent=interface)
-        self.datevButton = self.add_header_button("DATEV Export", interface.show_datev_export_dialog)
         self.add_header_button("Neue Rechnung", lambda: interface.show_editor(), primary=True)
-
-    def on_refreshed(self, records: list):
-        from src.utils.datev_generator import DatevGenerator
-        self.set_export_enabled(self.datevButton, bool(DatevGenerator.exportable_invoices(self.c)),
-                                "Keine bezahlten Rechnungen zum Exportieren (stornierte zählen nicht)")
 
     def _number_text(self, invoice) -> str:
         if self.c.is_draft_number(invoice.invoice_number):
@@ -286,6 +271,8 @@ class InvoiceInterface(QWidget):
             show_message(self, "Nicht möglich", message)
         elif message:
             notify_success(self, "Status geändert", message, duration=5000)
+        if success and new_status == "Storniert":
+            warn_if_exported(self, self.db_controller, "Invoice", invoice, invoice.invoice_number)
 
     def delete(self, invoice_id):
         if not confirm(self, "Entwurf löschen", "Möchten Sie diesen Rechnungsentwurf wirklich löschen?"):
@@ -307,26 +294,3 @@ class InvoiceInterface(QWidget):
             lines += ["", "Zahlungen:"] + [f"{p.payment_date:%d.%m.%Y}: {fmt_money(p.amount)}" + (f" ({p.note})" if p.note else "")
                                          for p in payments]
         show_message(self, "Verlauf", "\n".join(lines) or "Kein Verlauf vorhanden.")
-
-    def show_datev_export_dialog(self):
-        from src.utils.datev_generator import DatevGenerator
-        exportable = DatevGenerator.exportable_invoices(self.db_controller)
-        months = sorted({i.invoice_date.strftime("%Y-%m") for i in exportable}, reverse=True)
-        if not months:
-            notify_error(self, "Keine Daten", "Es gibt keine bezahlten Rechnungen zum Exportieren.")
-            return
-        dialog = MonthDialog("DATEV Monats-Export (Belege)", months, self.window())
-        if not dialog.exec():
-            return
-        selected = dialog.monthCombo.currentText()
-        invoices = [i for i in exportable if i.invoice_date.strftime("%Y-%m") == selected]
-        year, month = map(int, selected.split('-'))
-        filename = f"DATEV_Export_Rechnungen_{year}_{month:02d}.zip"
-        target, _ = QFileDialog.getSaveFileName(self, "DATEV-Export speichern", paths.desktop_path(filename), "ZIP (*.zip)")
-        if not target:
-            return
-        if DatevGenerator(self.db_controller).generate_export(invoices, target):
-            self.db_controller.log_actions("Invoice", [i.id for i in invoices], "DATEV Export")
-            notify_success(self, "DATEV Export erfolgreich", f"{len(invoices)} Rechnungen exportiert:\n{target}", duration=5000)
-        else:
-            notify_error(self, "Fehler beim DATEV Export", f"Die Export-Datei konnte nicht erstellt werden. Details: {paths.LOG_PATH}")

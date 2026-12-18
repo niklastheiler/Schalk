@@ -193,6 +193,42 @@ class IncomingInvoice(Base):
     # GoBD: incoming invoices are never deleted, only cancelled
     cancelled_at = Column(DateTime)
 
+
+class BankStatement(Base):
+    """An account statement as received from the bank. Never deleted, only cancelled."""
+    __tablename__ = 'bank_statements'
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account = Column(String) # IBAN
+    start_date = Column(DateTime, nullable=False)
+    end_date = Column(DateTime, nullable=False)
+    # Read from the PDF; None if the numbers could not be read reliably
+    opening_balance = Column(Float)
+    closing_balance = Column(Float)
+    file_path = Column(String, nullable=False)
+    file_hash = Column(String)
+    created_at = Column(DateTime, default=_utcnow)
+    cancelled_at = Column(DateTime)
+    transactions = relationship("BankTransaction", order_by="BankTransaction.id", lazy="selectin", cascade="all, delete-orphan")
+
+    @property
+    def has_numbers(self) -> bool:
+        return self.opening_balance is not None
+
+    @property
+    def period(self) -> str:
+        return f"{self.start_date:%d.%m.%Y} - {self.end_date:%d.%m.%Y}"
+
+
+class BankTransaction(Base):
+    """One booking of an account statement, read from its PDF."""
+    __tablename__ = 'bank_transactions'
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    statement_id = Column(Integer, ForeignKey('bank_statements.id'), nullable=False, index=True)
+    booking_date = Column(DateTime, nullable=False)
+    amount = Column(Float, nullable=False) # negative: money going out
+    description = Column(String)
+
+
 class Payment(Base):
     """A payment received for an invoice. Never changed or deleted; a returned payment is a negative entry."""
     __tablename__ = 'payments'
@@ -209,7 +245,7 @@ class DocumentHistory(Base):
     __tablename__ = 'document_history'
     __table_args__ = (Index('ix_history_document', 'document_type', 'document_id'),)
     id = Column(Integer, primary_key=True, autoincrement=True)
-    document_type = Column(String, nullable=False) # Invoice, Quote, Cashbook, IncomingInvoice
+    document_type = Column(String, nullable=False) # Invoice, Quote, Cashbook, IncomingInvoice, BankStatement
     document_id = Column(Integer, nullable=False)
     user = Column(String, nullable=False)
     action = Column(String, nullable=False)

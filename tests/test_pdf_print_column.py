@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from PySide6.QtCore import Qt
 from qfluentwidgets import RoundMenu
-from src.utils.datev_generator import DatevGenerator
+from src.utils.datev_generator import OUTGOING, DatevGenerator
 
 DAY = datetime(2026, 10, 1, tzinfo=timezone.utc)
 ITEM = [{"title": "Leistung", "quantity": 1, "unit_price": 100.0, "tax_percent": 19.0}]
@@ -86,7 +86,7 @@ def test_quote_and_reminder_pdf_symbols(window, controller, data_dir, qapp):
     assert c.get_invoice_header(invoice_id).reminder_level == 1 # saving again is no new reminder
 
 
-def test_datev_export_takes_paid_invoices_without_cancellations(controller, seller, tmp_path):
+def test_datev_export_takes_final_invoices_without_cancellations(controller, seller, tmp_path):
     c = controller
     customer_id = _customer(c)
     paid = c.create_invoice(customer_id, DAY, DAY, ITEM, status="Offen") # never "archived"
@@ -94,11 +94,13 @@ def test_datev_export_takes_paid_invoices_without_cancellations(controller, sell
     cancelled = c.create_invoice(customer_id, DAY, DAY, ITEM, status="Offen")
     storno = c.cancel_invoice(cancelled)
     c.create_invoice(customer_id, DAY, DAY, ITEM) # draft
-    c.create_invoice(customer_id, DAY, DAY, ITEM, status="Offen") # open
-    assert [i.id for i in DatevGenerator.exportable_invoices(c)] == [paid]
-    # Also when the list handed in contains them
+    unpaid = c.create_invoice(customer_id, DAY, DAY, ITEM, status="Offen")
+    assert storno
     target = tmp_path / "datev.zip"
-    everything = [c.get_invoice_header(i) for i in (paid, cancelled, storno)]
-    assert DatevGenerator(c).generate_export(everything, str(target))
+    generator = DatevGenerator(c)
+    result = generator.export({OUTGOING: generator.candidates(OUTGOING)}, str(target))
+    assert sorted(i.id for i in result.exported[OUTGOING]) == [paid, unpaid]
     import zipfile
-    assert zipfile.ZipFile(target).namelist() == [f"Rechnung_{c.get_invoice_header(paid).invoice_number}.pdf"]
+    numbers = [c.get_invoice_header(i).invoice_number for i in (paid, unpaid)]
+    with zipfile.ZipFile(target) as archive:
+        assert set(archive.namelist()) == {"document.xml", *(f"Rechnung_{n}{end}" for n in numbers for end in (".pdf", "_Daten.xml"))}

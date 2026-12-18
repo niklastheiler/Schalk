@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.8
+
+- Neuer Reiter „DATEV“: eine einzige ZIP-Datei pro Monat für Ausgangsrechnungen, Eingangsrechnungen, Kasse und Sonstige nach der DATEV XML-Schnittstelle online, zum Hochladen mit „DATEV Belegtransfer“
+- Betrag, Rechnungsnummer, Datum und Geschäftspartner kommen mit und müssen in DATEV nicht mehr einzeln erfasst werden; der Steuersatz kommt bei Ausgangsrechnungen und E-Rechnungen mit
+- Eingangs- und Ausgangsrechnungen werden als bezahlt übergeben
+- Ein Monat mit noch nicht festgeschriebenen Kundenrechnungen wird nicht exportiert
+- Auch Kassenbuchungen ohne Beleg (Privatentnahmen) gehen an DATEV
+- Wird ein Monat noch einmal exportiert, enthält die ZIP-Datei nur die neuen Belege; Schalk meldet Belege, die nicht exportiert werden konnten, und erinnert beim Storno eines exportierten Belegs an den Steuerberater
+- Neuer Reiter „Kontoauszüge“: PDF-Kontoauszüge der Bank hochladen, sie gehen mit dem DATEV Export als „Sonstige“ ans Steuerbüro
+- Ein- und Ausgänge werden aus dem Kontoauszug ausgelesen und in der Auswertung pro Monat gezeigt, aber nur, wenn sie genau zum Kontostand passen
+- Einstellungen, Reiter „DATEV“: abweichende Namen der Rechnungslisten und der Kasse in DATEV Unternehmen online
+
 ## 1.7.0.1
 
 - Prüfregeln für E-Rechnungen aktualisiert (EN16931 1.3.17, XRechnung 3.0.2, Mustang 2.27.0)
