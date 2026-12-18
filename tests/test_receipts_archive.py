@@ -9,7 +9,7 @@ from reportlab.pdfgen import canvas
 from receipts import RECEIPT
 from PySide6.QtCore import Qt
 from src.utils import archive, paths
-from src.utils.datev_generator import DatevGenerator
+from src.utils.datev_generator import CASHBOOK, DatevGenerator
 from src.utils.pdf_text_guess import guess_amount
 
 
@@ -137,7 +137,7 @@ def test_startup_protects_every_archive_folder():
     from src import main
     from src.utils import paths
     assert set(main.archive_folders()) == {paths.INVOICE_ARCHIVE_DIR, paths.REMINDER_ARCHIVE_DIR,
-                                          paths.INCOMING_INVOICES_DIR, paths.RECEIPTS_DIR}
+                                          paths.INCOMING_INVOICES_DIR, paths.RECEIPTS_DIR, paths.BANK_STATEMENTS_DIR}
 
 
 # --- Cash book DATEV export ---
@@ -150,13 +150,12 @@ def test_cashbook_export_leaves_out_cancelled_entries_and_their_storno(controlle
     c.finalize_cashbook()
     cancelled = next(e for e in c.get_cashbook_entries() if e.id != kept.id)
     c.storno_cashbook_entry(cancelled.id)
-    entries = c.get_cashbook_entries()
-    assert [e.id for e in DatevGenerator.exportable_cashbook_entries(c, entries)] == [kept.id]
+    generator = DatevGenerator(c)
+    assert [e.id for e in generator.candidates(CASHBOOK)] == [kept.id]
     target = tmp_path / "kasse.zip"
-    assert DatevGenerator(c).generate_cashbook_export(entries, str(target))
-    assert zipfile.ZipFile(target).namelist() == [f"{kept.receipt_number}_{os.path.basename(kept.attachment_path)}"]
-    # Only an entry and its storno: nothing to export
-    assert not DatevGenerator(c).generate_cashbook_export([e for e in entries if e.id != kept.id], str(tmp_path / "leer.zip"))
+    generator.export({CASHBOOK: generator.candidates(CASHBOOK)}, str(target))
+    with zipfile.ZipFile(target) as archive:
+        assert archive.namelist() == ["document.xml", f"Kasse_{kept.receipt_number}.pdf", f"Kasse_{kept.receipt_number}_Daten.xml"]
 
 
 def test_cashbook_receipt_column_and_view(controller, seller, monkeypatch, qapp):

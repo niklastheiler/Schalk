@@ -11,10 +11,11 @@ from src.utils.archive import is_pdf
 from src.utils.receipt_recognition import EXPENSE, INCOME, recognize_receipt
 from src.utils.signal_bus import SignalBus
 from src.views.common import (COLOR_GREY, archived_path, Column, ListPage, UnsavedChanges, confirm, fmt_date, fmt_money, notify_error,
-                              notify_success, notify_warning)
+                              notify_success)
 from src.views.date_picker import GermanDatePicker
+from src.views.datev_interface import warn_if_exported
 from src.views.document_editor import _number_validator, _parse_number
-from src.views.invoice_interface import MonthDialog, add_action
+from src.views.invoice_interface import add_action
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,6 @@ class CashbookInterface(UnsavedChanges, ListPage):
         super().__init__("Kassenbuch", columns, (SignalBus.get().cashbookChanged,), date_of=lambda e: e.entry_date,
                          row_color=lambda e: COLOR_GREY if e.is_storno or e.id in self._cancelled else None, parent=parent)
         self.setObjectName("CashbookInterface")
-        self.datevButton = self.add_header_button("DATEV Export", self.show_datev_export_dialog)
         self.finalizeBtn = self.add_header_button("Festschreiben", self.finalize_cashbook)
         self.addBtn = self.add_header_button("Eintrag hinzufügen", self.add_entry, primary=True)
         self._build_form()
@@ -203,10 +203,6 @@ class CashbookInterface(UnsavedChanges, ListPage):
         self.reset_form()
 
     def on_refreshed(self, records: list):
-        from src.utils.datev_generator import DatevGenerator
-        exportable = DatevGenerator.exportable_cashbook_entries(self.db_controller, records)
-        self.set_export_enabled(self.datevButton, any(e.attachment_path for e in exportable),
-                                "Keine festgeschriebenen Buchungen mit Beleg (stornierte zählen nicht)")
         self._cancelled = self.db_controller.cancelled_cashbook_ids()
         self.balanceLabel.setText(fmt_money(self.db_controller.get_cashbook_balance()))
         drafts = self.db_controller.cashbook_draft_count()
@@ -359,42 +355,4 @@ class CashbookInterface(UnsavedChanges, ListPage):
             notify_error(self, "Fehler", str(e))
             return
         notify_success(self, "Storniert", "Die Storno-Gegenbuchung wurde erstellt.")
-
-    def show_datev_export_dialog(self):
-        from src.utils.datev_generator import DatevGenerator
-        # Only finalized entries have a receipt number and may leave the system
-        entries = [e for e in self.db_controller.get_cashbook_entries() if e.finalized_at]
-        # Only months with receipts for DATEV (cancelled entries and their stornos do not count)
-        months = sorted({e.entry_date.strftime("%Y-%m") for e in DatevGenerator.exportable_cashbook_entries(
-            self.db_controller, entries) if e.attachment_path}, reverse=True)
-        if not months:
-            notify_error(self, "Keine Daten", "Es gibt keine festgeschriebenen Kassenbucheinträge zum Exportieren.")
-            return
-        dialog = MonthDialog("DATEV Monats-Export (Kassenbelege)", months, self.window())
-        if not dialog.exec():
-            return
-        selected = dialog.monthCombo.currentText()
-        month = [e for e in entries if e.entry_date.strftime("%Y-%m") == selected]
-        export = DatevGenerator.exportable_cashbook_entries(self.db_controller, month)
-        # A cancellation of an entry that already went to the tax advisor must be reported to them
-        storno_ids = {e.storno_of_id for e in month if e.is_storno}
-        cancelled_earlier = DatevGenerator.exported_before(
-            self.db_controller, [e for e in self.db_controller.get_cashbook_entries() if e.id in storno_ids])
-        if cancelled_earlier:
-            numbers = ", ".join(e.receipt_number for e in cancelled_earlier)
-            notify_warning(self, "Storno bereits exportierter Belege",
-                           f"{numbers} wurde(n) schon früher an DATEV übergeben und in diesem Monat storniert. "
-                           "Bitte dem Steuerberater mitteilen.", duration=-1)
-        if not [e for e in export if e.attachment_path]:
-            notify_error(self, "Kein Export", "In diesem Monat gibt es keine Belege für DATEV: Stornierte Buchungen "
-                                              "und ihre Storno-Gegenbuchungen werden nicht exportiert.")
-            return
-        target, _ = QFileDialog.getSaveFileName(self, "DATEV-Export speichern",
-                                                paths.desktop_path(f"DATEV_Export_Kassenbuch_{selected.replace('-', '_')}.zip"), "ZIP (*.zip)")
-        if not target:
-            return
-        if DatevGenerator(self.db_controller).generate_cashbook_export(export, target):
-            self.db_controller.log_actions("Cashbook", [e.id for e in export], "DATEV Export")
-            notify_success(self, "DATEV Export erfolgreich", target, duration=5000)
-        else:
-            notify_error(self, "Kein Export", "Für diesen Monat sind keine Belegdateien vorhanden.")
+        warn_if_exported(self, self.db_controller, "Cashbook", entry, entry.receipt_number)

@@ -11,6 +11,7 @@ class SignalBus(QObject):
     customersChanged = Signal()
     cashbookChanged = Signal()
     incomingInvoicesChanged = Signal()
+    bankStatementsChanged = Signal()
     saveFailed = Signal(str)
 
     _instance = None

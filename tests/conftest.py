@@ -45,6 +45,7 @@ def _delete_windows():
 def data_dir(tmp_path, monkeypatch):
     for name, sub in (("DATA_DIR", ""), ("APP_DATA_DIR", "app_data"), ("ASSETS_DIR", "assets"),
                       ("INCOMING_INVOICES_DIR", "app_data/incoming_invoices"), ("RECEIPTS_DIR", "assets/receipts"),
+                      ("BANK_STATEMENTS_DIR", "app_data/bank_statements"),
                       ("INVOICE_ARCHIVE_DIR", "app_data/archive/invoices"),
                       ("REMINDER_ARCHIVE_DIR", "app_data/archive/reminders")):
         monkeypatch.setattr(paths, name, str(tmp_path / sub))

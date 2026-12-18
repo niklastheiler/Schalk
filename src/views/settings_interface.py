@@ -47,7 +47,12 @@ BANK_FIELDS = [
     ("bic", "BIC"),
     ("account_holder", "Kontoinhaber"),
 ]
-
+# Names of the lists and the Kasse in DATEV Unternehmen online (empty = suggested by DATEV)
+DATEV_FIELDS = [
+    ("datev_receivable_folder", "Ausgangsrechnungen", "Ausgangsrechnungen"),
+    ("datev_payable_folder", "Eingangsrechnungen", "Eingangsrechnungen"),
+    ("datev_cash_name", "Kasse", "Kasse"),
+]
 
 ALL_YEARS = "Alle Jahre"
 
@@ -103,6 +108,7 @@ class SettingsInterface(UnsavedChanges, QWidget):
         layout.addWidget(self.stackedWidget)
         self._add_tab("firm", "Firmendaten", self._build_firm_tab())
         self._add_tab("bank", "Bankdaten && Zahlungsziel", self._build_bank_tab())
+        self._add_tab("datev", "DATEV", self._build_datev_tab())
         self._add_tab("security", "Sicherheit && GoBD", self._build_security_tab())
         self.pivot.setCurrentItem("firm")
 
@@ -188,6 +194,19 @@ class SettingsInterface(UnsavedChanges, QWidget):
             self.paymentTermsEdit.setPlaceholderText(f"{DEFAULT_PAYMENT_TERMS} (0 = sofort)")
             form.addRow(BodyLabel("Standard-Zahlungsziel (Tage)"), self.paymentTermsEdit)
         return self._form_tab(BANK_FIELDS, extra)
+
+    def _build_datev_tab(self) -> QWidget:
+        def extra(form, tab):
+            text = BodyLabel(
+                "Normalerweise bleibt hier alles leer. Nur wenn das Steuerbüro die Rechnungslisten oder die Kasse in DATEV "
+                "Unternehmen online anders genannt hat, hier genau diesen Namen eintragen.", tab)
+            text.setWordWrap(True)
+            form.addRow(text)
+        tab = self._form_tab([(key, label) for key, label, _ in DATEV_FIELDS], extra)
+        for key, _, default in DATEV_FIELDS:
+            self.edits[key].setPlaceholderText(default)
+            self.edits[key].setMaxLength(40)
+        return tab
 
     def _add_backup_section(self, layout: QVBoxLayout):
         layout.addWidget(SubtitleLabel("Backup & Wiederherstellung"))
@@ -374,6 +393,7 @@ class SettingsInterface(UnsavedChanges, QWidget):
         years.update(i.invoice_date.year for i in c.get_invoices() if c.is_finalized(i))
         years.update(e.entry_date.year for e in c.get_cashbook_entries())
         years.update(i.date.year for i in c.get_incoming_invoices())
+        years.update(s.end_date.year for s in c.get_bank_statements())
         dialog = GoBDExportDialog(sorted(years, reverse=True), self.window())
         if not dialog.exec():
             return

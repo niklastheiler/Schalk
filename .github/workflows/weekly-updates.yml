@@ -1,5 +1,5 @@
 # Weekly updates, merged and released together (at most one release per run):
-# 1. rules: newer validation rules (CEN EN 16931, KoSIT XRechnung) and Mustang validator are put on a branch, the
+# 1. rules: newer validation rules (CEN EN 16931, KoSIT XRechnung), Mustang validator and DATEV schemas are put on a branch, the
 #    complete check (tests, quality, Mustang validation of all tax cases) runs on that branch, merge only if green
 # 2. dependabot: open Dependabot pull requests whose check is green are merged
 # 3. release: if something that changes the software was merged, auto-release.yml publishes ONE new release
@@ -53,7 +53,7 @@ jobs:
         id: pr
         if: steps.update.outputs.outdated == 'true'
         run: |
-          versions=$(python -c "import json; r=json.load(open('src/resources/rules.json')); print(f\"EN16931 {r['en16931']}, XRechnung {r['xrechnung']}, Mustang {r['mustang']}\")")
+          versions=$(python -c "import json; r=json.load(open('src/resources/rules.json')); print(f\"EN16931 {r['en16931']}, XRechnung {r['xrechnung']}, Mustang {r['mustang']}, DATEV {r['datev_xsd']}\")")
           echo "versions=$versions" >> "$GITHUB_OUTPUT"
           branch="rules-update/$(date -u +%Y%m%d-%H%M)"
           title="Prüfregeln aktualisiert: $versions"
@@ -166,7 +166,7 @@ jobs:
     uses: ./.github/workflows/auto-release.yml
     with:
       note: |
-        ${{ needs.rules.outputs.merged == 'true' && format('Prüfregeln für E-Rechnungen aktualisiert ({0})', needs.rules.outputs.versions) || '' }}
+        ${{ needs.rules.outputs.merged == 'true' && format('Prüfregeln für E-Rechnungen und DATEV aktualisiert ({0})', needs.rules.outputs.versions) || '' }}
         ${{ needs.dependabot.outputs.notes }}
     permissions:
       contents: write

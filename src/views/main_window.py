@@ -10,9 +10,11 @@ from src.utils import paths
 from src.utils.document_colors import DEFAULT_DOCUMENT_COLOR, document_color
 from src.utils.signal_bus import SignalBus
 from src.views.analysis_interface import AnalysisInterface
-from src.views.common import ask_discard_changes
+from src.views.bank_statement_interface import BankStatementInterface
+from src.views.common import MONTH_NAMES, ask_discard_changes
 from src.views.cashbook_interface import CashbookInterface
 from src.views.customer_interface import CustomerInterface
+from src.views.datev_interface import DatevInterface
 from src.views.incoming_invoice_interface import IncomingInvoiceInterface
 from src.views.invoice_interface import InvoiceInterface
 from src.views.quote_interface import QuoteInterface
@@ -21,10 +23,6 @@ from src.views.settings_interface import SettingsInterface
 from src.views.transitions import SnapshotTransition
 from src.views.update_notifier import UpdateNotifier
 from src.views.warmup import preload_document_libraries
-
-
-MONTH_NAMES = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
-               "November", "Dezember"]
 
 
 # Narrowest window (in logical pixels) in which the expanded menu stays beside the pages
@@ -48,6 +46,9 @@ PAGES = (
     ("customer_interface", "CustomerInterface", FIF.PEOPLE, "Kunden", lambda c, parent: CustomerInterface(c, parent)),
     ("analysis_interface", "AnalysisInterface", FIF.PIE_SINGLE, "Auswertung",
      lambda c, parent: AnalysisInterface(c, parent)),
+    ("datev_interface", "DatevInterface", FIF.SHARE, "DATEV", lambda c, parent: DatevInterface(c, parent)),
+    ("bank_statement_interface", "BankStatementInterface", FIF.LIBRARY, "Kontoauszüge",
+     lambda c, parent: BankStatementInterface(c, parent)),
     ("settings_interface", "SettingsInterface", FIF.SETTING, "Einstellungen",
      lambda c, parent: SettingsInterface(c, parent)),
 )

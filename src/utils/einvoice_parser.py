@@ -7,7 +7,7 @@ import os
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from html import escape
-from typing import List, Optional
+from typing import Dict, List, Optional
 from lxml import etree
 
 # XXE protection: never resolve entities or load external resources from received files
@@ -36,16 +36,19 @@ class EInvoiceData:
     number: str = ""
     issue_date: Optional[date] = None
     due_date: Optional[date] = None
+    delivery_date: Optional[date] = None
     currency: str = "EUR"
     seller_name: str = ""
     seller_vat_id: str = ""
     seller_address: str = ""
+    seller_city: str = ""
     buyer_name: str = ""
     buyer_reference: str = ""
     net_amount: float = 0.0
     tax_amount: float = 0.0
     gross_amount: float = 0.0
     payable_amount: float = 0.0
+    tax_rates: Dict[float, float] = field(default_factory=dict) # VAT breakdown: {rate: gross amount}
     iban: str = ""
     payment_terms: str = ""
     notes: List[str] = field(default_factory=list)
@@ -83,6 +86,15 @@ def _float(text: str) -> float:
 def _ln(*names) -> str:
     """Namespace independent XPath: _ln('a', 'b') -> /*[local-name()='a']/*[local-name()='b']"""
     return "".join(f"/*[local-name()='{n}']" for n in names)
+
+
+def _tax_rates(nodes, rate_path: str, net_path: str, tax_path: str) -> dict:
+    """Gross amount per VAT rate (BG-23)."""
+    rates = {}
+    for node in nodes:
+        rate = _float(_first(node, rate_path)) # missing for "not subject to VAT"
+        rates[rate] = round(rates.get(rate, 0.0) + _float(_first(node, net_path)) + _float(_first(node, tax_path)), 2)
+    return rates
 
 
 def _parse_cii_date(text: str) -> Optional[date]:
@@ -127,12 +139,16 @@ def _parse_cii(root, source_is_pdf: bool) -> EInvoiceData:
         seller_name=_first(root, seller + _ln("Name")),
         seller_vat_id=_first(root, seller + "/*[local-name()='SpecifiedTaxRegistration']/*[local-name()='ID'][@schemeID='VA']"),
         seller_address=" ".join(filter(None, [_first(root, address + _ln("LineOne")), _first(root, address + _ln("PostcodeCode")), _first(root, address + _ln("CityName"))])),
+        seller_city=_first(root, address + _ln("CityName")),
+        delivery_date=_parse_cii_date(_first(root, trade + _ln("ApplicableHeaderTradeDelivery", "ActualDeliverySupplyChainEvent", "OccurrenceDateTime", "DateTimeString"))),
         buyer_name=_first(root, agreement + _ln("BuyerTradeParty", "Name")),
         buyer_reference=_first(root, agreement + _ln("BuyerReference")),
         net_amount=_float(_first(root, summation + _ln("TaxBasisTotalAmount"))),
         tax_amount=_float(_first(root, summation + _ln("TaxTotalAmount"))),
         gross_amount=_float(_first(root, summation + _ln("GrandTotalAmount"))),
         payable_amount=_float(_first(root, summation + _ln("DuePayableAmount"))),
+        tax_rates=_tax_rates(root.xpath(settlement + _ln("ApplicableTradeTax")), "." + _ln("RateApplicablePercent"),
+                             "." + _ln("BasisAmount"), "." + _ln("CalculatedAmount")),
         iban=_first(root, settlement + _ln("SpecifiedTradeSettlementPaymentMeans", "PayeePartyCreditorFinancialAccount", "IBANID")),
         payment_terms=_first(root, settlement + _ln("SpecifiedTradePaymentTerms", "Description")),
         notes=[n.text.strip() for n in root.xpath(doc + _ln("IncludedNote", "Content")) if n.text],
@@ -170,12 +186,16 @@ def _parse_ubl(root) -> EInvoiceData:
         seller_name=_first(root, supplier + _ln("PartyLegalEntity", "RegistrationName")) or _first(root, supplier + _ln("PartyName", "Name")),
         seller_vat_id=_first(root, supplier + _ln("PartyTaxScheme", "CompanyID")),
         seller_address=" ".join(filter(None, [_first(root, address + _ln("StreetName")), _first(root, address + _ln("PostalZone")), _first(root, address + _ln("CityName"))])),
+        seller_city=_first(root, address + _ln("CityName")),
+        delivery_date=_parse_iso_date(_first(root, "." + _ln("Delivery", "ActualDeliveryDate"))),
         buyer_name=_first(root, "." + _ln("AccountingCustomerParty", "Party", "PartyLegalEntity", "RegistrationName")) or _first(root, "." + _ln("AccountingCustomerParty", "Party", "PartyName", "Name")),
         buyer_reference=_first(root, "." + _ln("BuyerReference")),
         net_amount=_float(_first(root, totals + _ln("TaxExclusiveAmount"))),
         tax_amount=_float(_first(root, "." + _ln("TaxTotal", "TaxAmount"))),
         gross_amount=_float(_first(root, totals + _ln("TaxInclusiveAmount"))),
         payable_amount=_float(_first(root, totals + _ln("PayableAmount"))),
+        tax_rates=_tax_rates(root.xpath("." + _ln("TaxTotal", "TaxSubtotal")), "." + _ln("TaxCategory", "Percent"),
+                             "." + _ln("TaxableAmount"), "." + _ln("TaxAmount")),
         iban=_first(root, "." + _ln("PaymentMeans", "PayeeFinancialAccount", "ID")),
         payment_terms=_first(root, "." + _ln("PaymentTerms", "Note")),
         notes=[n.text.strip() for n in root.xpath("." + _ln("Note")) if n.text],

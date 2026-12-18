@@ -3,5 +3,7 @@
   "en16931": "1.3.17",
   "xrechnung": "3.0.2",
   "mustang": "2.27.0",
-  "mustang_sha1": "c2c880c6dc509062366e8e461684dd8a6b24a14b"
+  "mustang_sha1": "c2c880c6dc509062366e8e461684dd8a6b24a14b",
+  "datev_xsd": "XSD_3c866dbe96.zip",
+  "datev_xsd_sha256": "0b25a3e512a262c93142d977b88bc04d1169e1495ebf72069cb074d6c4c42cb0"
 }

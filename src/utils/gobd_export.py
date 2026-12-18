@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Callable, List, Optional
 from xml.sax.saxutils import escape
-from src.models.database import CashbookEntry, Customer, DocumentHistory, IncomingInvoice, Invoice, InvoiceItem, Payment
+from src.models.database import BankStatement, BankTransaction, CashbookEntry, Customer, DocumentHistory, IncomingInvoice, Invoice, InvoiceItem, Payment
 from src.utils import paths
 from src.version import APP_NAME, APP_VERSION
 
@@ -139,6 +139,25 @@ TABLES = [
         _c("sha256", "SHA-256 der Originaldatei", TEXT, lambda r: r.file_hash),
         _c("erfasst_am", "Zeitpunkt der Erfassung (UTC)", TEXT, lambda r: _timestamp(r.created_at)),
     ], date_of=lambda r: r.date),
+    _Table("kontoauszuege.csv", "Kontoauszüge", "Kontoauszüge der Bank", BankStatement, [
+        _c("id", "Interne Nummer", INTEGER),
+        _c("konto", "IBAN", TEXT, lambda r: r.account),
+        _c("von", "Beginn des Zeitraums", DATE, lambda r: r.start_date),
+        _c("bis", "Ende des Zeitraums", DATE, lambda r: r.end_date),
+        _c("anfangssaldo", "Kontostand am Beginn (leer = nicht ausgelesen)", NUMBER, lambda r: r.opening_balance),
+        _c("endsaldo", "Kontostand am Ende (leer = nicht ausgelesen)", NUMBER, lambda r: r.closing_balance),
+        _c("storniert_am", "Storniert am (UTC)", TEXT, lambda r: _timestamp(r.cancelled_at)),
+        _c("datei", "Originaldatei (Ordner belege)", TEXT, lambda r: _document_name(r.file_path)),
+        _c("sha256", "SHA-256 der Originaldatei", TEXT, lambda r: r.file_hash),
+        _c("erfasst_am", "Zeitpunkt der Erfassung (UTC)", TEXT, lambda r: _timestamp(r.created_at)),
+    ], date_of=lambda r: r.end_date),
+    _Table("kontobewegungen.csv", "Kontobewegungen", "Aus den Kontoauszügen ausgelesene Buchungen", BankTransaction, [
+        _c("id", "Interne Nummer", INTEGER),
+        _c("kontoauszug_id", "Kontoauszug (id)", INTEGER, lambda r: r.statement_id),
+        _c("datum", "Buchungsdatum", DATE, lambda r: r.booking_date),
+        _c("betrag", "Betrag (negativ = Abgang)", NUMBER, lambda r: r.amount),
+        _c("text", "Buchungstext", TEXT, lambda r: r.description),
+    ], date_of=lambda r: r.booking_date, foreign_keys=[("kontoauszug_id", "Kontoauszüge")]),
     _Table("kunden.csv", "Kunden", "Kundenstamm (aktueller Stand)", Customer, [
         _c("id", "Kundennummer", INTEGER),
         _c("firma", "Firma", TEXT, lambda r: r.company_name),
@@ -250,7 +269,7 @@ erste Zeile = Spaltennamen). index.xml beschreibt sie im Beschreibungsstandard d
 und kann von Prüfsoftware wie IDEA direkt eingelesen werden. Zeitpunkte sind in UTC angegeben.
 
 Im Ordner "belege" liegen, falls mit exportiert, die archivierten Dokumente unverändert: ausgestellte Rechnungen
-(ZUGFeRD-PDF mit eingebettetem XML), Kassenbelege und erhaltene Rechnungen. Ihr SHA-256-Hash steht jeweils in
+(ZUGFeRD-PDF mit eingebettetem XML), Kassenbelege, erhaltene Rechnungen und Kontoauszüge. Ihr SHA-256-Hash steht jeweils in
 der zugehörigen Tabelle und lässt sich z. B. mit "certutil -hashfile <Datei> SHA256" nachprüfen.
 """
 

@@ -66,6 +66,10 @@ jobs:
       - name: Abhängigkeiten installieren
         run: python -m pip install -r requirements-dev.txt
 
+      # Not part of the repository (terms of use); without them the schema tests of the DATEV export fail here
+      - name: DATEV-Schemas laden
+        run: python tools/datev_schemas.py
+
       - name: Tests
         run: python -m pytest -q tests
 

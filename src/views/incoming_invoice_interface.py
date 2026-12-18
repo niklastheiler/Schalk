@@ -13,6 +13,7 @@ from src.utils.archive import is_pdf
 from src.utils.signal_bus import SignalBus
 from src.views.common import COLOR_GREY, archived_path, Column, ListPage, confirm, fmt_date, fmt_money, notify_error, notify_success, open_document
 from src.views.date_picker import GermanDatePicker
+from src.views.datev_interface import warn_if_exported
 from src.views.invoice_interface import add_action
 # Document libraries: loaded on first use, they took about a second at start (PEP 810)
 lazy from src.utils.einvoice_parser import EInvoiceData, read_einvoice, to_html
@@ -168,17 +169,10 @@ class IncomingInvoiceInterface(ListPage):
         super().__init__(self.TITLES[invoice_type], columns, (SignalBus.get().incomingInvoicesChanged,),
                          date_of=lambda i: i.date, row_color=lambda i: COLOR_GREY if i.cancelled_at else None, parent=parent)
         self.setObjectName(f"IncomingInvoiceInterface_{invoice_type}")
-        self.datevButton = self.add_header_button("DATEV Export", self.export_datev)
         self.add_header_button("Rechnungen hochladen", self.upload, primary=True)
 
     def records(self) -> list:
         return self.db_controller.get_incoming_invoices(self.invoice_type)
-
-    def apply_filters(self):
-        super().apply_filters()
-        # The export takes the rows shown (year and month filter), without cancelled invoices
-        self.set_export_enabled(self.datevButton, any(not i.cancelled_at for i in self.visible_records()),
-                                "Keine (nicht stornierten) Rechnungen in der aktuellen Auswahl")
 
     def on_activated(self, invoice):
         self.open_invoice(invoice)
@@ -232,6 +226,8 @@ class IncomingInvoiceInterface(ListPage):
                    "Datensatz und Datei bleiben gemäß GoBD aufbewahrt.\n\nFortfahren?"):
             if self.db_controller.cancel_incoming_invoice(invoice_id):
                 notify_success(self, "Storniert", "Rechnung storniert.")
+                invoice = self.db_controller.get_incoming_invoice(invoice_id)
+                warn_if_exported(self, self.db_controller, "IncomingInvoice", invoice, f"„{invoice.description}“")
 
     def upload(self):
         filepaths, _ = QFileDialog.getOpenFileNames(self, "Rechnungen auswählen", paths.downloads_dir(), "Rechnungen als PDF oder XRechnung (*.pdf *.xml)")
@@ -318,21 +314,3 @@ class IncomingInvoiceInterface(ListPage):
         if not notes:
             return "E-Rechnung geprüft (EN 16931): keine Beanstandungen"
         return "E-Rechnung geprüft: " + " | ".join(notes)
-
-    def export_datev(self):
-        from src.utils.datev_generator import DatevGenerator
-        invoices = [i for i in self.visible_records() if not i.cancelled_at]
-        if not invoices:
-            notify_error(self, "Keine Daten", "Es gibt keine (gefilterten) Rechnungen für den Export.")
-            return
-        filepath, _ = QFileDialog.getSaveFileName(
-            self, "DATEV ZIP Export speichern",
-            paths.desktop_path(f"DATEV_Eingangsrechnungen_{self.invoice_type}_{datetime.now().strftime('%Y%m%d')}.zip"),
-            "ZIP Dateien (*.zip)")
-        if not filepath:
-            return
-        if DatevGenerator(self.db_controller).generate_incoming_export(invoices, filepath):
-            self.db_controller.log_actions("IncomingInvoice", [i.id for i in invoices], "DATEV Export")
-            notify_success(self, "Erfolg", f"DATEV Export mit {len(invoices)} Rechnungen erstellt.")
-        else:
-            notify_error(self, "Fehler", "Fehler beim Erstellen des DATEV Exports.")
