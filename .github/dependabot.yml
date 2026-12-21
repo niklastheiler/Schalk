@@ -1,7 +1,6 @@
 # Weekly dependency updates. Every update PR runs the tests and the e-invoice validation (einvoice-check.yml).
 # The validation rules and the Mustang validator are not covered here; see weekly-updates.yml.
-# Green update PRs are merged and released automatically (weekly-updates.yml), except updates of the user
-# interface (group pyside6): they stay open until the interface was clicked through under Windows (README).
+# Green update PRs are merged and released automatically: see weekly-updates.yml.
 # cooldown: a new version is only proposed after 7 days, so a broken or compromised release is usually withdrawn
 # before it reaches the users. Security updates are not delayed.
 version: 2
