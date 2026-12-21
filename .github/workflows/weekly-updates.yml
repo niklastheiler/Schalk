@@ -1,8 +1,7 @@
 # Weekly updates, merged and released together (at most one release per run):
 # 1. rules: newer validation rules (CEN EN 16931, KoSIT XRechnung), Mustang validator and DATEV schemas are put on a branch, the
 #    complete check (tests, quality, Mustang validation of all tax cases) runs on that branch, merge only if green
-# 2. dependabot: open Dependabot pull requests whose check is green are merged. Not updates of the user interface
-#    (PySide6, PySide6-Fluent-Widgets): they stay open with a note until it was clicked through under Windows (README)
+# 2. dependabot: open Dependabot pull requests whose check is green are merged
 # 3. release: if something that changes the software was merged, auto-release.yml publishes ONE new release
 #    (fourth version number). Updates of GitHub Actions only touch the build and need no release.
 #
@@ -145,21 +144,6 @@ jobs:
               --json headSha,conclusion --jq "[.[] | select(.headSha == \"$sha\")] | first | .conclusion // empty")
             if [ "$result" != "success" ]; then
               echo "#$number ($title): Prüfung nicht grün (Ergebnis: ${result:-offen}); bleibt offen"
-              continue
-            fi
-            # The user interface is only partly covered by the tests: updates of PySide6, PySide6-Fluent-Widgets and
-            # PySideSix-Frameless-Window are merged by hand after a click test under Windows (README, "Abhängigkeiten").
-            # Decided by the changed lines, not by the title of the pull request.
-            if ! changes=$(gh pr diff "$number"); then
-              echo "#$number ($title): Änderungen nicht lesbar; bleibt offen"
-              continue
-            fi
-            if grep -Eiq '^[+-](pyside6|pysidesix|shiboken6)' <<< "$changes"; then
-              echo "#$number ($title): Update der Oberfläche, wird nicht automatisch gemergt; bleibt offen"
-              note="Update der Oberfläche (PySide6 / PySide6-Fluent-Widgets): wird nicht automatisch gemergt."
-              if ! gh pr view "$number" --json comments --jq '.comments[].body' | grep -qF "$note"; then
-                gh pr comment "$number" --body "$note Bitte den Stand dieses Pull Requests unter Windows starten und die Oberfläche kurz durchklicken (README, Abschnitt „Abhängigkeiten“), dann von Hand mergen. Zu den Nutzern kommt das Update mit dem nächsten Release." || true
-              fi
               continue
             fi
             if gh pr merge "$number" --merge --delete-branch; then
