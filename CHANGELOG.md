@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.0.1
+
+- Abhängigkeiten aktualisiert (Dependabot): Bump pypdf from 7.3.1 to 7.4.1 in the python-packages group
+
 ## 1.8
 
 - Neuer Reiter „DATEV“: eine einzige ZIP-Datei pro Monat für Ausgangsrechnungen, Eingangsrechnungen, Kasse und Sonstige nach der DATEV XML-Schnittstelle online, zum Hochladen mit „DATEV Belegtransfer“
