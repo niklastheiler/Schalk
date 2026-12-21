@@ -5,8 +5,8 @@ from datetime import date, datetime, timedelta
 from html import escape
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QFormLayout, QTextBrowser, QVBoxLayout
-from qfluentwidgets import BodyLabel, FluentIcon as FIF, MessageBoxBase, RoundMenu, SubtitleLabel
-from src.controllers.db_controller import DBController
+from qfluentwidgets import BodyLabel, FluentIcon as FIF, LineEdit, MessageBoxBase, RoundMenu, SubtitleLabel
+from src.controllers.db_controller import BankOverlapError, DBController
 from src.utils import paths
 from src.utils.archive import is_pdf
 from src.utils.signal_bus import SignalBus
@@ -16,11 +16,12 @@ from src.views.date_picker import GermanDatePicker
 from src.views.datev_interface import warn_if_exported
 from src.views.invoice_interface import add_action
 # Document libraries: loaded on first use (PEP 810)
-lazy from src.utils.bank_statement import read_statement
+lazy from src.utils.bank_statement import compact_iban, format_iban, read_statement, valid_iban
 
 logger = logging.getLogger(__name__)
 NOT_READABLE = ("Die Buchungen konnten nicht sicher ausgelesen werden. Der Kontoauszug wird trotzdem gespeichert und an DATEV "
                 "übergeben, in der Auswertung fehlen seine Zahlen.")
+OTHER_ACCOUNT = "Gehört der Kontoauszug zu einem anderen Konto? Dann trotzdem speichern."
 
 
 def _last_quarter() -> tuple:
@@ -35,7 +36,7 @@ def _sums(amounts: list) -> tuple:
 
 
 class BankStatementDialog(MessageBoxBase):
-    """Confirms the period of an uploaded statement and shows what was read from it."""
+    """Confirms the period and the account of an uploaded statement and shows what was read from it."""
 
     def __init__(self, parent, name: str, data):
         super().__init__(parent)
@@ -60,7 +61,19 @@ class BankStatementDialog(MessageBoxBase):
         default = _last_quarter()
         self.startPicker = self._picker(form, "Von", data.start or default[0])
         self.endPicker = self._picker(form, "Bis", data.end or default[1])
+        # Read from the statement if possible; needed to tell statements of different accounts apart
+        self.accountEdit = LineEdit(self)
+        self.accountEdit.setPlaceholderText("IBAN des Kontos (nicht erkannt)")
+        self.accountEdit.setText(format_iban(data.account))
+        form.addRow(BodyLabel("Konto (IBAN)", self), self.accountEdit)
         self.viewLayout.addLayout(form)
+        self.accountError = BodyLabel("Die IBAN ist ungültig (Länge oder Prüfziffer). Ist das Konto nicht bekannt, "
+                                      "das Feld bitte leer lassen.", self)
+        self.accountError.setWordWrap(True)
+        self.accountError.setStyleSheet("color: #C42B1C;")
+        self.accountError.hide()
+        self.viewLayout.addWidget(self.accountError)
+        self.accountEdit.textChanged.connect(self._clear_account_error)
         self.yesButton.setText("Speichern")
         self.cancelButton.setText("Abbrechen")
         self.widget.setMinimumWidth(480)
@@ -73,6 +86,22 @@ class BankStatementDialog(MessageBoxBase):
 
     def period(self) -> tuple:
         return tuple(datetime.combine(p.date.toPython(), datetime.min.time()) for p in (self.startPicker, self.endPicker))
+
+    def account(self) -> str:
+        """The IBAN without spaces, "" if unknown."""
+        return compact_iban(self.accountEdit.text())
+
+    def _clear_account_error(self):
+        self.accountEdit.setError(False)
+        self.accountError.hide()
+
+    def validate(self) -> bool:
+        if self.account() and not valid_iban(self.account()):
+            self.accountEdit.setError(True)
+            self.accountError.show()
+            self.accountEdit.setFocus()
+            return False
+        return True
 
 
 class TransactionsDialog(QDialog):
@@ -162,8 +191,10 @@ class BankStatementInterface(ListPage):
                 dialog = BankStatementDialog(self.window(), name, data)
                 if not dialog.exec():
                     continue
-                self.db_controller.add_bank_statement(filepath, data, *dialog.period())
-                stored += 1
+                account, period = dialog.account(), dialog.period()
+                if self._confirmed(name, lambda other: self.db_controller.add_bank_statement(
+                        filepath, data, *period, account=account, other_account=other)):
+                    stored += 1
             except (OSError, ValueError) as e:
                 logger.warning("Kontoauszug %s nicht gespeichert: %s", filepath, e)
                 notify_error(self, "Nicht gespeichert", f"{name}: {e}")
@@ -179,11 +210,26 @@ class BankStatementInterface(ListPage):
             notify_error(self, "Nicht auslesbar", "Die Buchungen konnten nicht sicher ausgelesen werden. Es wurde nichts geändert.")
             return
         try:
-            self.db_controller.update_bank_numbers(statement.id, data)
+            if not self._confirmed(f"Kontoauszug {statement.period}", lambda other: self.db_controller.update_bank_numbers(
+                    statement.id, data, other_account=other)):
+                return
         except ValueError as e:
             notify_error(self, "Nicht übernommen", str(e))
             return
         notify_success(self, "Ausgelesen", f"{len(data.bookings)} Buchungen ausgelesen, der Kontostand stimmt.")
+
+    def _confirmed(self, name: str, save) -> bool:
+        """
+        save(other_account). Overlapping with a statement whose account is not known, it may be another account or
+        the same one (its days would count twice): the user decides. False if not saved.
+        """
+        try:
+            save(False)
+        except BankOverlapError as e:
+            if not confirm(self, "Zeitraum überschneidet sich", f"{name}: {e}\n\n{OTHER_ACCOUNT}"):
+                return False
+            save(True)
+        return True
 
     def cancel(self, statement):
         if confirm(self, "Kontoauszug stornieren",

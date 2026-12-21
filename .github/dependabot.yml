@@ -1,6 +1,9 @@
 # Weekly dependency updates. Every update PR runs the tests and the e-invoice validation (einvoice-check.yml).
 # The validation rules and the Mustang validator are not covered here; see weekly-updates.yml.
-# Green update PRs are merged and released automatically: see weekly-updates.yml.
+# Green update PRs are merged and released automatically (weekly-updates.yml), except updates of the user
+# interface (group pyside6): they stay open until the interface was clicked through under Windows (README).
+# cooldown: a new version is only proposed after 7 days, so a broken or compromised release is usually withdrawn
+# before it reaches the users. Security updates are not delayed.
 version: 2
 updates:
   - package-ecosystem: pip
@@ -8,21 +11,28 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
-      # These must always have exactly the same version, otherwise Qt does not start
+      # The user interface (Qt, Fluent widgets and their window frame). The PySide6 packages must always have exactly
+      # the same version, otherwise Qt does not start.
       # Dependabot matched "PySide6" but not "PySide6_Addons" (it normalizes to pyside6-addons), so both spellings
       pyside6:
-        patterns: ["pyside6", "pyside6-addons", "pyside6_addons", "pyside6-essentials", "pyside6_essentials", "shiboken6"]
+        patterns: ["pyside6", "pyside6-addons", "pyside6_addons", "pyside6-essentials", "pyside6_essentials", "shiboken6",
+                   "pyside6-fluent-widgets", "pyside6_fluent_widgets", "pysidesix-frameless-window", "pysidesix_frameless_window"]
       python-packages:
         patterns: ["*"]
-        exclude-patterns: ["pyside6", "pyside6-addons", "pyside6_addons", "pyside6-essentials", "pyside6_essentials", "shiboken6"]
+        exclude-patterns: ["pyside6", "pyside6-addons", "pyside6_addons", "pyside6-essentials", "pyside6_essentials", "shiboken6",
+                           "pyside6-fluent-widgets", "pyside6_fluent_widgets", "pysidesix-frameless-window", "pysidesix_frameless_window"]
 
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     groups:
       github-actions:
         patterns: ["*"]

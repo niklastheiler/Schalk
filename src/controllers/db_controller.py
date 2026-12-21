@@ -63,6 +63,13 @@ class GoBDError(Exception):
     """Raised when an action would violate GoBD rules or legal invoice requirements."""
 
 
+class BankOverlapError(ValueError):
+    """
+    The period of an account statement overlaps with another one and the account of at least one of them is not
+    known: it may be another account. Saved only when the user confirms that (other_account=True).
+    """
+
+
 def _current_user() -> str:
     try:
         return getpass.getuser() or "System"
@@ -1191,9 +1198,10 @@ class DBController:
 
     def refresh_overdue(self):
         """Marks issued, unpaid invoices past their due date as overdue (cheap scan of the cache)."""
-        now = datetime.now()
+        # By calendar day: the invoice says "Zahlbar bis <due date>", so it is overdue from the following day on
+        today = date.today()
         overdue = [i.id for i in self._caches["invoices"].by_id.values()
-                   if i.status == "Offen" and i.finalized_at and now > self.get_due_date(i)]
+                   if i.status == "Offen" and i.finalized_at and today > self.get_due_date(i).date()]
         if not overdue:
             return
         with self.get_session() as session:
@@ -1452,18 +1460,34 @@ class DBController:
     def get_bank_statement(self, statement_id: int) -> Optional[BankStatement]:
         return self._caches["bank"].by_id.get(statement_id)
 
-    def _check_bank_statement(self, account: str, start: datetime, end: datetime, file_hash: str, own_id: int = None):
-        """A day covered by two statements would be counted twice."""
+    def _check_bank_statement(self, account: str, start: datetime, end: datetime, file_hash: str, own_id: int = None,
+                              other_account: bool = False) -> list:
+        """
+        A day covered by two statements of the same account would be counted twice. Without the account of one of
+        them that is unknown: BankOverlapError, unless the user confirmed another account (other_account).
+        Returns the periods of the statements overlapping with such a confirmation.
+        """
         if start > end:
             raise ValueError("Der Zeitraum endet vor seinem Beginn.")
+        confirmed = []
         for other in self.get_bank_statements(include_cancelled=False):
             if other.id == own_id:
                 continue
             if other.file_hash == file_hash:
                 raise ValueError(f"Dieser Kontoauszug ist schon gespeichert ({other.period}).")
-            if other.start_date <= end and start <= other.end_date and (not account or not other.account or other.account == account):
-                raise ValueError(f"Der Zeitraum überschneidet sich mit dem Kontoauszug {other.period}. "
-                                 "Bitte den Zeitraum ändern oder den anderen Kontoauszug zuerst stornieren.")
+            if not (other.start_date <= end and start <= other.end_date):
+                continue
+            if account and other.account:
+                if other.account == account:
+                    raise ValueError(f"Der Zeitraum überschneidet sich mit dem Kontoauszug {other.period} desselben Kontos. "
+                                     "Bitte den Zeitraum ändern oder den anderen Kontoauszug zuerst stornieren.")
+                continue # another account
+            if not other_account:
+                raise BankOverlapError(f"Der Zeitraum überschneidet sich mit dem Kontoauszug {other.period}, und bei "
+                                       f"{'diesem' if not account else 'dem anderen'} Kontoauszug ist das Konto nicht bekannt. "
+                                       "Stammen beide vom selben Konto, würden die Buchungen dieser Tage doppelt gezählt.")
+            confirmed.append(other.period)
+        return confirmed
 
     @staticmethod
     def _set_bank_numbers(entry: BankStatement, data):
@@ -1478,14 +1502,23 @@ class DBController:
             return "Zahlen nicht auslesbar, nur das PDF gespeichert"
         return f"{len(data.bookings)} Buchungen ausgelesen, Kontostand stimmt"
 
-    def add_bank_statement(self, source_path: str, data, start: datetime, end: datetime, user: str = None) -> int:
-        """data: what read_statement found in the PDF; the period is confirmed by the user."""
+    @staticmethod
+    def _other_account_note(periods: list) -> str:
+        return f"Zeitraum überschneidet sich mit {', '.join(periods)}; laut Benutzer ein anderes Konto"
+
+    def add_bank_statement(self, source_path: str, data, start: datetime, end: datetime, user: str = None,
+                           account: str = None, other_account: bool = False) -> int:
+        """
+        data: what read_statement found in the PDF; the period and the account (None: the one read) are confirmed by
+        the user. other_account: the user confirmed that an overlapping statement belongs to another account.
+        """
         if not is_pdf(source_path):
             raise ValueError("Kontoauszüge müssen als PDF vorliegen.")
-        self._check_bank_statement(data.account, start, end, file_sha256(source_path))
+        account = data.account if account is None else account
+        overlapping = self._check_bank_statement(account, start, end, file_sha256(source_path), other_account=other_account)
         file_path, file_hash = archive_file(source_path, paths.BANK_STATEMENTS_DIR, extension=".pdf")
         with self.get_session() as session:
-            entry = BankStatement(account=data.account or None, start_date=start, end_date=end, file_path=file_path,
+            entry = BankStatement(account=account or None, start_date=start, end_date=end, file_path=file_path,
                                   file_hash=file_hash)
             self._set_bank_numbers(entry, data)
             session.add(entry)
@@ -1493,21 +1526,28 @@ class DBController:
             entry_id = entry.id
             self._log(session, "BankStatement", entry_id, "Created", user)
             self._log(session, "BankStatement", entry_id, self._bank_result(data), user)
+            if overlapping:
+                self._log(session, "BankStatement", entry_id, self._other_account_note(overlapping), user)
             self._commit(session, bank=[entry_id])
             return entry_id
 
-    def update_bank_numbers(self, statement_id: int, data, user: str = None):
+    def update_bank_numbers(self, statement_id: int, data, user: str = None, other_account: bool = False):
         """The archived PDF was read again, e.g. because a newer version of Schalk knows its layout."""
         stored = self.get_bank_statement(statement_id)
         if not stored or stored.cancelled_at or not data.bookings:
             return
         start, end = (datetime.combine(d, datetime.min.time()) for d in (data.start, data.end))
-        self._check_bank_statement(data.account, start, end, stored.file_hash, own_id=statement_id)
+        # The account confirmed at the upload stays; one read now only fills a gap
+        account = stored.account or data.account
+        overlapping = self._check_bank_statement(account, start, end, stored.file_hash, own_id=statement_id,
+                                                 other_account=other_account)
         with self.get_session() as session:
             entry = session.get(BankStatement, statement_id)
-            entry.account, entry.start_date, entry.end_date = data.account or entry.account, start, end
+            entry.account, entry.start_date, entry.end_date = account or None, start, end
             self._set_bank_numbers(entry, data)
             self._log(session, "BankStatement", statement_id, self._bank_result(data), user)
+            if overlapping:
+                self._log(session, "BankStatement", statement_id, self._other_account_note(overlapping), user)
             self._commit(session, bank=[statement_id])
 
     def cancel_bank_statement(self, statement_id: int, user: str = None) -> bool:
@@ -1527,9 +1567,15 @@ class DBController:
         """
         income, expenses = [None] * 12, [None] * 12
         balances = [{} for _ in range(12)] # {account: balance}
-        for statement in reversed(self.get_bank_statements(include_cancelled=False)): # oldest first
-            if not statement.has_numbers:
-                continue
+        statements = [s for s in self.get_bank_statements(include_cancelled=False) if s.has_numbers]
+        # Statements without a known account: ones covering the same days belong to different accounts (the user
+        # confirmed that), ones following each other are taken as the same account
+        unknown_ends = [] # last day of each of these accounts
+        for statement in sorted(statements, key=lambda s: (s.start_date, s.end_date)): # oldest first
+            account = statement.account
+            if not account:
+                account = next((i for i, end in enumerate(unknown_ends) if end < statement.start_date), len(unknown_ends))
+                unknown_ends[account:account + 1] = [statement.end_date]
             for month in range(1, 13):
                 key = (year, month)
                 if not (statement.start_date.year, statement.start_date.month) <= key <= (statement.end_date.year, statement.end_date.month):
@@ -1538,7 +1584,7 @@ class DBController:
                 i = month - 1
                 income[i] = round_money((income[i] or 0.0) + sum(a for a in amounts if a > 0))
                 expenses[i] = round_money((expenses[i] or 0.0) - sum(a for a in amounts if a < 0))
-                balances[i][statement.account] = statement.opening_balance + sum(
+                balances[i][account] = statement.opening_balance + sum(
                     t.amount for t in statement.transactions if (t.booking_date.year, t.booking_date.month) <= key)
         return income, expenses, [round_money(sum(b.values())) if b else None for b in balances]
 

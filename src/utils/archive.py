@@ -45,7 +45,9 @@ def archive_file(source_path: str, target_dir: str, prefix: str = "", extension:
         counter += 1
         dest_path = os.path.join(target_dir, f"{name}_{counter}{extension}")
 
-    shutil.copy2(source_path, dest_path)
+    # Only the content: the archived copy gets its own time stamp. ZIP (backup, GoBD and DATEV export) cannot store
+    # one before 1980, which some export and scan tools give their files.
+    shutil.copyfile(source_path, dest_path)
     make_read_only(dest_path)
     return dest_path, file_sha256(dest_path)
 

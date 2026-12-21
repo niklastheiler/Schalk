@@ -25,7 +25,8 @@ def create_backup(snapshot: bytes, path: str, folders: dict):
     temp_path = path + ".tmp"
     try:
         with open(temp_path, "wb") as f:
-            with zipfile.ZipFile(f, "w", zipfile.ZIP_DEFLATED) as zipf:
+            # strict_timestamps=False: files dated before 1980 (archived by older versions) are stored as 1980
+            with zipfile.ZipFile(f, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as zipf:
                 zipf.writestr(MARKER, MARKER_TEXT)
                 zipf.writestr(DB_NAME, snapshot)
                 for name, folder in folders.items():
@@ -53,16 +54,26 @@ def _extract_missing(zipf: zipfile.ZipFile, folders: dict):
         if os.path.commonpath([target, dest]) != target or os.path.exists(dest):
             continue
         os.makedirs(os.path.dirname(dest), exist_ok=True)
-        with zipf.open(info) as src, open(dest, "wb") as dst:
-            shutil.copyfileobj(src, dst)
+        # Written under a temporary name: an interruption (disk full) never leaves a cut-off document behind,
+        # which a second attempt would keep because it only adds missing files
+        partial = dest + ".part"
+        try:
+            with zipf.open(info) as src, open(partial, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            os.replace(partial, dest)
+        finally:
+            if os.path.exists(partial):
+                os.remove(partial)
         # Restored documents are archived documents again (GoBD: read-only)
         make_read_only(dest)
 
 
 def restore_backup(db, path: str, folders: dict):
     """
-    Restores a .backup file: the current database is kept as .bak copy and replaced, missing documents
-    are added to the folders. Raises ValueError before anything is changed if the file is no valid backup.
+    Restores a .backup file: missing documents are added to the folders, then the current database is kept as
+    .bak copy and replaced. Raises ValueError before anything is changed if the file is no valid backup.
+    The database is replaced last: if anything fails before (disk full, no rights), the current database stays
+    in use and nothing is lost; documents added by then are only additions and are skipped by a new attempt.
     The application must be restarted afterwards.
     """
     with open(path, "rb") as f:
@@ -85,9 +96,10 @@ def restore_backup(db, path: str, folders: dict):
         if broken:
             raise ValueError("Das Backup ist beschädigt oder unvollständig.")
         data = zipf.read(DB_NAME)
+        db.check_restorable(data)
+        _extract_missing(zipf, folders)
         # The writer is flushed first so the .bak copy is complete
         db.flush()
         if os.path.exists(db.db_path):
             shutil.copy2(db.db_path, f"{db.db_path}.bak.{datetime.now().strftime('%Y%m%d%H%M%S')}")
         db.restore_database(data)
-        _extract_missing(zipf, folders)

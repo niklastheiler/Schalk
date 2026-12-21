@@ -8,8 +8,9 @@ from lxml import etree
 from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas
 from receipts import RECEIPT
+from src.controllers.db_controller import BankOverlapError
 from src.utils import paths
-from src.utils.bank_statement import parse_text, read_statement
+from src.utils.bank_statement import find_iban, format_iban, parse_text, read_statement, valid_iban
 
 IBAN = "DE02120300000000202051"
 # Layout of the Sparkasse since 2021: one date, sign in front of the amount
@@ -62,6 +63,19 @@ def test_own_account_is_not_the_one_of_a_business_partner():
     text = "DE89 3704 0044 0532 0130 00\n" + CURRENT
     assert parse_text(text).account == "DE89370400440532013000"
     assert parse_text(text, "DE02 1203 0000 0000 2020 51").account == IBAN
+
+
+def test_iban_of_other_countries_with_check_digits():
+    """Only German IBANs were recognized, and without checking them."""
+    assert valid_iban(IBAN) and valid_iban("DE89370400440532013000") and not valid_iban("DE02120300000000202052")
+    assert find_iban("Konto BE68 5390 0754 7034 Kontoauszug 3/2026") == "BE68539007547034"
+    assert find_iban("IBAN: LT12 1000 0111 0100 1000") == "LT121000011101001000"
+    assert find_iban("Kundennummer AT61 1904 3002 3457 3201 1.000,00") == "AT611904300234573201"
+    assert find_iban("DE02 1203 0000 0000 2020 52") == "" # misread: wrong check digits
+    assert find_iban("Auszug DE12 3456, Seite 1") == ""
+    assert format_iban(" de02120300000000202051") == "DE02 1203 0000 0000 2020 51"
+    text = CURRENT.replace("DE02 1203 0000 0000 2020 51", "AT61 1904 3002 3457 3201")
+    assert parse_text(text).account == "AT611904300234573201"
 
 
 @pytest.mark.parametrize("text", [
@@ -134,6 +148,44 @@ def test_stored_and_checked(controller, tmp_path):
     assert len(c.verify_integrity()) == 1
 
 
+def test_statements_of_several_accounts(controller, tmp_path):
+    """The same quarter of another account is no overlap; with an unknown account the user decides."""
+    c = controller
+    quarter = (datetime(2026, 7, 1), datetime(2026, 9, 30))
+    _add(c, _pdf(tmp_path / "q3.pdf", CURRENT))
+    second = _add(c, _pdf(tmp_path / "zweites_konto.pdf", CURRENT.replace("DE02 1203 0000 0000 2020 51", "DE89 3704 0044 0532 0130 00")))
+    assert c.get_bank_statement(second).account == "DE89370400440532013000"
+    with pytest.raises(ValueError, match="desselben Kontos") as error:
+        _add(c, _pdf(tmp_path / "nochmal.pdf", CURRENT.replace("Miete", "Miete Büro")))
+    assert not isinstance(error.value, BankOverlapError) # nothing to ask: its days would count twice
+    # Not read from the PDF, entered in the dialog
+    entered = _pdf(tmp_path / "eingetragen.pdf", "Kein Auszug")
+    third = c.add_bank_statement(entered, read_statement(entered), *quarter, account="AT611904300234573201")
+    assert c.get_bank_statement(third).account == "AT611904300234573201"
+    unknown = _pdf(tmp_path / "unbekannt.pdf", "Auch kein Auszug")
+    with pytest.raises(BankOverlapError, match="Konto nicht bekannt"):
+        _add(c, unknown)
+    assert len(c.get_bank_statements()) == 3
+    # The user confirmed another account: saved, with a note in the history
+    fourth = c.add_bank_statement(unknown, read_statement(unknown), *quarter, other_account=True)
+    assert c.get_bank_statement(fourth).account is None
+    assert "laut Benutzer ein anderes Konto" in c.get_document_history("BankStatement", fourth)[-1].action
+
+
+def test_reading_again_keeps_the_account(controller, tmp_path):
+    """The account entered at the upload stays when a newer version reads the numbers of the PDF."""
+    c = controller
+    _add(c, _pdf(tmp_path / "q3.pdf", CURRENT))
+    path = _pdf(tmp_path / "anderes_konto.pdf", CURRENT.replace("202051, DE02 1203 0000 0000 2020 51", "4711"))
+    data = read_statement(path)
+    assert data.bookings and not data.account
+    statement_id = c.add_bank_statement(path, parse_text(""), datetime(2026, 7, 1), datetime(2026, 9, 30),
+                                        account="DE89370400440532013000")
+    c.update_bank_numbers(statement_id, data)
+    statement = c.get_bank_statement(statement_id)
+    assert statement.has_numbers and statement.account == "DE89370400440532013000"
+
+
 def test_survives_a_restart(controller, tmp_path):
     from src.controllers.db_controller import DBController
     from src.models.database import DatabaseManager
@@ -155,6 +207,23 @@ def test_overview_per_month(controller, tmp_path):
     assert expenses == [None] * 6 + [119.0, 1300.0, 12.3] + [None] * 3
     assert balance == [None] * 6 + [3381.5, 2081.5, 2069.2] + [None] * 3
     assert c.bank_overview(2025) == ([None] * 12,) * 3
+
+
+def test_balances_of_several_accounts_without_iban(controller, tmp_path):
+    """Two accounts without a recognized IBAN overwrote each other's balance."""
+    c = controller
+    data = parse_text(CURRENT)
+    data.account = ""
+    quarter = (datetime(2026, 7, 1), datetime(2026, 9, 30))
+    for number in (1, 2):
+        path = _pdf(tmp_path / f"{number}.pdf", f"{CURRENT}\nKonto {number}")
+        c.add_bank_statement(path, data, *quarter, account="", other_account=number == 2)
+    assert c.bank_overview(2026)[2][8] == 4138.4
+    # A later statement without IBAN continues one of them, it is not a third account
+    later = parse_text("Alter Kontostand 2.069,20\n01.10.2026 Miete -69,20\nNeuer Kontostand 2.000,00")
+    assert later.bookings
+    c.add_bank_statement(_pdf(tmp_path / "q4.pdf", "Q4"), later, datetime(2026, 10, 1), datetime(2026, 12, 31), account="")
+    assert c.bank_overview(2026)[2][8:10] == [4138.4, 2000.0]
 
 
 def test_datev_export_as_other_receipt(controller, seller, tmp_path):
@@ -214,3 +283,33 @@ def test_upload_and_analysis(window, controller, tmp_path, monkeypatch):
     unread = c.get_bank_statement(unread.id)
     assert unread.has_numbers and unread.period == statement.period
     assert bank_statement_interface.TransactionsDialog(unread, window).windowTitle().startswith("Buchungen")
+
+
+def test_account_in_the_dialog(window):
+    from src.views.bank_statement_interface import BankStatementDialog
+    dialog = BankStatementDialog(window, "q3.pdf", parse_text(CURRENT))
+    assert dialog.accountEdit.text() == "DE02 1203 0000 0000 2020 51" and dialog.account() == IBAN and dialog.validate()
+    dialog.accountEdit.setText("de02 1203 0000 0000 2020 52") # typing error
+    assert not dialog.validate() and dialog.accountError.isVisibleTo(dialog)
+    dialog.accountEdit.setText("") # not known
+    assert not dialog.accountError.isVisibleTo(dialog) and dialog.validate() and dialog.account() == ""
+
+
+def test_upload_without_account_asks(window, controller, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+    from src.views import bank_statement_interface
+    c = controller
+    _add(c, _pdf(tmp_path / "q3.pdf", CURRENT))
+    answers, questions, errors = [False, True], [], []
+    monkeypatch.setattr(bank_statement_interface, "confirm", lambda parent, title, text: questions.append(text) or answers.pop(0))
+    monkeypatch.setattr(bank_statement_interface, "notify_error", lambda parent, title, text: errors.append(text))
+    monkeypatch.setattr(bank_statement_interface.BankStatementDialog, "period",
+                        lambda self: (datetime(2026, 7, 1), datetime(2026, 9, 30)))
+    files = [_pdf(tmp_path / "ohne_iban.pdf", "Kein Auszug")]
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", staticmethod(lambda *a, **k: (files, "")))
+    page = window.bank_statement_interface
+    page.upload() # "Nein"
+    assert len(c.get_bank_statements()) == 1
+    page.upload() # "Ja": another account
+    assert len(c.get_bank_statements()) == 2 and not errors and not answers
+    assert "Konto nicht bekannt" in questions[0] and questions[0].endswith(bank_statement_interface.OTHER_ACCOUNT)

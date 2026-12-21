@@ -1,8 +1,10 @@
 import csv
 import io
+import os
 import zipfile
 from datetime import datetime, timezone
 from lxml import etree
+from src.utils import paths
 from src.utils.gobd_export import TABLES, export_gobd
 
 DAY = datetime(2026, 10, 1, tzinfo=timezone.utc)
@@ -25,6 +27,13 @@ def _data(controller, tmp_path):
     c.add_cashbook_entry(datetime(2026, 10, 2), 100.0, "Bareinnahme", "", "Einnahme", 19.0, str(receipt))
     c.finalize_cashbook()
     return invoice_id
+
+
+def _receipt_of_the_cash_book(controller) -> str:
+    (entry,) = controller.get_cashbook_entries()
+    path = paths.resolve(entry.attachment_path)
+    os.chmod(path, 0o600) # archived read-only
+    return path
 
 
 def test_export_contains_all_tables_and_documents(controller, seller, tmp_path):
@@ -94,3 +103,56 @@ def test_export_from_the_settings(controller, seller, tmp_path, monkeypatch, qap
     assert zipfile.is_zipfile(target)
     log = [h.action for h in controller.get_document_history("Export", 0)]
     assert log and log[0].startswith("GoBD-Datenexport (2026)")
+
+
+def test_cash_book_has_no_tax_rate(controller, seller, tmp_path):
+    """The cash book does not ask for a tax rate: the 19 % stored for every entry must not reach the tax auditor."""
+    _data(controller, tmp_path)
+    target = tmp_path / "export.zip"
+    export_gobd(controller, str(target), 2026, include_documents=False)
+    with zipfile.ZipFile(target) as zipf:
+        header, row = _read(zipf, "kassenbuch.csv")
+    assert "steuersatz" not in header and "19,00" not in row
+
+
+def test_missing_document_is_reported(controller, seller, tmp_path):
+    """A document missing in the archive was left out without a word and still counted."""
+    _data(controller, tmp_path)
+    os.remove(_receipt_of_the_cash_book(controller))
+    target = tmp_path / "export.zip"
+    counts = export_gobd(controller, str(target), 2026)
+    assert counts["Belege"] == 1 and counts["Belege fehlen"] == 1 # the invoice PDF is there
+    with zipfile.ZipFile(target) as zipf:
+        header, row = _read(zipf, "kassenbuch.csv")
+        assert counts.missing == [dict(zip(header, row))["beleg_datei"]]
+        assert len([n for n in zipf.namelist() if n.startswith("belege/")]) == 1
+
+
+def test_documents_dated_before_1980(controller, seller, tmp_path):
+    """ZIP cannot store such a time stamp; older versions archived documents with the one of the original file."""
+    _data(controller, tmp_path)
+    stamp = datetime(1975, 6, 1).timestamp()
+    os.utime(_receipt_of_the_cash_book(controller), (stamp, stamp))
+    counts = export_gobd(controller, str(tmp_path / "export.zip"), 2026)
+    assert counts["Belege"] == 2 and not counts.missing
+
+
+def test_missing_documents_are_shown_in_the_settings(controller, seller, tmp_path, monkeypatch, qapp):
+    from PySide6.QtWidgets import QFileDialog
+    from qfluentwidgets import MessageBoxBase
+    from src.views import settings_interface
+    _data(controller, tmp_path)
+    receipt = _receipt_of_the_cash_book(controller)
+    os.remove(receipt)
+    target = tmp_path / "aus_einstellungen.zip"
+    shown = []
+    monkeypatch.setattr(MessageBoxBase, "exec", lambda self: 1)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(target), "")))
+    monkeypatch.setattr(settings_interface.GoBDExportDialog, "year", lambda self: None) # all years
+    monkeypatch.setattr(settings_interface, "show_message", lambda parent, title, text: shown.append((title, text)))
+    settings_interface.SettingsInterface(controller).export_gobd()
+    assert zipfile.is_zipfile(target)
+    ((title, text),) = shown
+    assert title.endswith("Belege fehlen") and os.path.basename(receipt) in text
+    log = [h.action for h in controller.get_document_history("Export", 0)]
+    assert log[-1].startswith("GoBD-Datenexport (alle Jahre)") and "Belege fehlen: 1" in log[-1]

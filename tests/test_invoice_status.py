@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from qfluentwidgets import ComboBox, MessageBox
 
 DAY = datetime(2026, 10, 1, tzinfo=timezone.utc)
@@ -25,6 +25,23 @@ def test_only_sensible_next_statuses(controller, seller):
     assert c.next_invoice_statuses(c.get_invoice(invoice_id)) == []
     storno = next(i for i in c.get_invoices() if i.cancels_invoice_id == invoice_id)
     assert c.next_invoice_statuses(storno) == []
+
+
+def test_overdue_from_the_day_after_the_due_date(controller, seller):
+    """The invoice says "Zahlbar bis <date>": compared with the time of day, it was overdue on that day already."""
+    c = controller
+    c.set_setting("payment_terms_days", "14")
+    customer_id = c.add_customer(company_name="Kunde", address="A 1", postal_code="1", city="B")
+
+    def issued(days_ago: int) -> int:
+        # Midnight, as the date picker of the editor gives it
+        day = datetime.combine(date.today() - timedelta(days=days_ago), time(), tzinfo=timezone.utc)
+        return c.create_invoice(customer_id, day, day, ITEM, status="Offen")
+
+    late, due_today = issued(15), issued(14)
+    c.refresh_overdue()
+    assert c.get_invoice_header(late).status == "Überfällig"
+    assert c.get_invoice_header(due_today).status == "Offen"
 
 
 def test_status_dropdown_in_the_list(controller, seller, qapp, monkeypatch):

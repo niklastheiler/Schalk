@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.8.1
+
+- Behoben: Backup, GoBD- und DATEV-Export brachen ab, wenn ein Beleg ein Dateidatum vor 1980 hatte
+- Behoben: Schlug das Einspielen eines Backups fehl, wurden spätere Eingaben nicht mehr gespeichert; die bisherigen Daten bleiben jetzt unverändert in Gebrauch
+- Behoben: Die Sicherung vor einem Update wäre ab Version 1.10 sofort wieder gelöscht worden
+- Behoben: E-Rechnungen in fremder Währung gingen mit falschem Währungscode an DATEV
+- Behoben: Rechnungen wurden schon am Fälligkeitstag als überfällig markiert
+- Kontoauszüge: Das Konto (IBAN) wird für alle SEPA-Länder erkannt und lässt sich vor dem Speichern korrigieren; Auszüge verschiedener Konten für denselben Zeitraum sind möglich
+- GoBD-Datenexport: fehlende Belege werden gemeldet, das Kassenbuch enthält keinen Steuersatz mehr
+
 ## 1.8.0.1
 
 - Abhängigkeiten aktualisiert (Dependabot): Bump pypdf from 7.3.1 to 7.4.1 in the python-packages group
