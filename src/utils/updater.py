@@ -166,9 +166,13 @@ def backup_database(version: str) -> str:
     for path in (paths.DB_PATH, paths.KEY_PATH):
         if os.path.isfile(path):
             shutil.copy2(path, target)
-    old = sorted(name for name in os.listdir(BACKUP_DIR) if name.startswith("vor-update-"))
+    # Oldest first by the time stamp at the end of the name. Sorted as text, the version in front of it would put
+    # vor-update-1.10-… before vor-update-1.9-… and the copy just made would be deleted right away.
+    old = sorted((name for name in os.listdir(BACKUP_DIR) if name.startswith("vor-update-")),
+                 key=lambda name: (name.rsplit("-", 2)[-2:], name))
     for name in old[:-BACKUPS_KEPT]:
-        shutil.rmtree(os.path.join(BACKUP_DIR, name), ignore_errors=True)
+        if name != os.path.basename(target):
+            shutil.rmtree(os.path.join(BACKUP_DIR, name), ignore_errors=True)
     return target
 
 

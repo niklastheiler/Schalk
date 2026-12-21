@@ -97,6 +97,22 @@ def test_database_is_backed_up_before_update(tmp_path, monkeypatch):
     assert len(os.listdir(tmp_path / "backups")) == updater.BACKUPS_KEPT and os.path.isdir(target)
 
 
+@pytest.mark.parametrize("versions, new", [(["1.5", "1.6", "1.7", "1.8", "1.9"], "1.10"),
+                                           (["1.8.0.5", "1.8.0.6", "1.8.0.7", "1.8.0.8", "1.8.0.9"], "1.8.0.10")])
+def test_newest_backup_is_kept_when_the_version_gets_longer(tmp_path, monkeypatch, versions, new):
+    """Sorted as text, 1.10 came before 1.9: the copy made right before the update was deleted at once."""
+    monkeypatch.setattr(updater.paths, "DB_PATH", str(tmp_path / "schalk.enc.db"))
+    monkeypatch.setattr(updater.paths, "KEY_PATH", str(tmp_path / "schalk.key"))
+    monkeypatch.setattr(updater, "BACKUP_DIR", str(tmp_path / "backups"))
+    old = [f"vor-update-{version}-2020010{i + 1}-120000" for i, version in enumerate(versions)]
+    for name in old:
+        (tmp_path / "backups" / name).mkdir(parents=True)
+    target = updater.backup_database(new)
+    assert os.path.isdir(target)
+    # BACKUPS_KEPT (5) copies: the oldest goes, the new one stays
+    assert sorted(os.listdir(tmp_path / "backups")) == sorted(old[1:] + [os.path.basename(target)])
+
+
 def test_source_checkout_never_updates(window):
     assert not updater.is_installed()
     window.updates.start()

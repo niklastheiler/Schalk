@@ -410,7 +410,15 @@ class SettingsInterface(UnsavedChanges, QWidget):
             return
         summary = ", ".join(f"{name}: {count}" for name, count in counts.items())
         c.log_actions("Export", [0], f"GoBD-Datenexport ({year or 'alle Jahre'}): {summary}")
-        notify_success(self, "GoBD-Datenexport erstellt", target, duration=5000)
+        if counts.missing:
+            names = "\n".join(counts.missing[:20]) + (f"\n… und {len(counts.missing) - 20} weitere" if len(counts.missing) > 20 else "")
+            show_message(self, "GoBD-Datenexport erstellt, Belege fehlen",
+                         f"Diese archivierten Belege wurden nicht gefunden und fehlen im Export:\n\n{names}\n\n"
+                         f"Der Export wurde trotzdem gespeichert: {target}\n"
+                         "„Integrität prüfen“ zeigt, welche Datensätze betroffen sind. Fehlende Belege bitte aus einem Backup "
+                         "wiederherstellen und den Export wiederholen.")
+        else:
+            notify_success(self, "GoBD-Datenexport erstellt", target, duration=5000)
 
     def _backup_folders(self) -> dict:
         return {"app_data": paths.APP_DATA_DIR, "assets": paths.ASSETS_DIR}
@@ -459,15 +467,24 @@ class SettingsInterface(UnsavedChanges, QWidget):
                                    "Die bisherige Datenbank wird als .bak-Datei aufbewahrt. Das Programm startet danach neu.\n\n"
                                    "Möchtest du fortfahren?"):
             return
+        db = self.db_controller.db
+        error = ""
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            restore_backup(self.db_controller.db, path, self._backup_folders())
+            restore_backup(db, path, self._backup_folders())
         except Exception as e:
             logger.exception("Backup-Import fehlgeschlagen")
-            notify_error(self, "Fehler beim Import", str(e))
-            return
+            error = str(e) or type(e).__name__
         finally:
             QApplication.restoreOverrideCursor()
+        if error and not db.restored:
+            # The database is replaced last: it is unchanged and everything is still saved
+            notify_error(self, "Fehler beim Import", f"{error}\nDie bisherigen Daten sind unverändert.", duration=-1)
+            return
+        if error:
+            # The database file was already replaced: this instance saves nothing any more and must not go on
+            show_message(self, "Backup eingespielt, aber nicht vollständig",
+                         f"{error}\n\nSchalk startet jetzt neu. Bitte danach die Integrität prüfen (Einstellungen → Sicherheit & GoBD).")
 
         # Restart: the running instance must not write its old state over the restored database
         arguments = sys.argv[1:] if getattr(sys, "frozen", False) else sys.argv

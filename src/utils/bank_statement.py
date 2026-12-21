@@ -21,7 +21,16 @@ _BOOKING = re.compile(rf"^{_DATE}\s+(?:{_DATE}\s+)?(\S.*?)(?:\s+{_AMOUNT})?$")
 _AMOUNT_ONLY = re.compile(rf"^{_AMOUNT}$")
 _BALANCE = re.compile(r"^(?:(?:alter|neuer|anfangs|end)[- ]?)?(?:kontostand|saldo)\b", re.IGNORECASE)
 _BALANCE_AMOUNT = re.compile(rf"(?:^|\s){_AMOUNT}$")
-_IBAN = re.compile(r"\bDE\d{2}(?:\s?\d{4}){4}\s?\d{2}\b")
+# Possible start of an IBAN (groups of four may be separated by spaces); checked with its length and check digits.
+# Lookahead: candidates may overlap, e.g. a word that looks like the start of an IBAN right before the real one.
+_IBAN_CANDIDATE = re.compile(r"(?=\b([A-Z]{2})(\d{2})((?: ?[A-Z0-9]){11,30}))")
+# Length of the IBAN in the SEPA countries (ISO 13616 registry); accounts in other countries are not recognized
+_IBAN_LENGTHS = {
+    "AD": 24, "AL": 28, "AT": 20, "BE": 16, "BG": 22, "CH": 21, "CY": 28, "CZ": 24, "DE": 22, "DK": 18, "EE": 20,
+    "ES": 24, "FI": 18, "FR": 27, "GB": 22, "GI": 23, "GR": 27, "HR": 21, "HU": 28, "IE": 22, "IS": 26, "IT": 27,
+    "LI": 21, "LT": 20, "LU": 20, "LV": 21, "MC": 27, "MD": 24, "ME": 22, "MK": 19, "MT": 31, "NL": 18, "NO": 15,
+    "PL": 28, "PT": 25, "RO": 24, "SE": 24, "SI": 19, "SK": 24, "SM": 27, "VA": 22,
+}
 
 
 @dataclass
@@ -40,6 +49,34 @@ class Statement:
     opening: Decimal = Decimal(0)
     closing: Decimal = Decimal(0)
     bookings: List[Booking] = field(default_factory=list)
+
+
+def compact_iban(text: str) -> str:
+    return re.sub(r"\s", "", text or "").upper()
+
+
+def valid_iban(iban: str) -> bool:
+    """Length (for SEPA countries) and check digits of a compact IBAN (ISO 13616, modulo 97)."""
+    if not re.fullmatch(r"[A-Z]{2}\d{2}[A-Z0-9]{11,30}", iban or ""):
+        return False
+    if len(iban) != _IBAN_LENGTHS.get(iban[:2], len(iban)):
+        return False
+    return int("".join(str(int(c, 36)) for c in iban[4:] + iban[:4])) % 97 == 1
+
+
+def format_iban(iban: str) -> str:
+    """In groups of four, as printed by banks."""
+    return " ".join(re.findall(".{1,4}", compact_iban(iban)))
+
+
+def find_iban(text: str) -> str:
+    """The first valid IBAN of a SEPA country in the text (compact), "" if there is none."""
+    for match in _IBAN_CANDIDATE.finditer(text):
+        length = _IBAN_LENGTHS.get(match.group(1))
+        candidate = (match.group(1) + match.group(2) + match.group(3).replace(" ", ""))[:length or 0]
+        if length and len(candidate) == length and valid_iban(candidate):
+            return candidate
+    return ""
 
 
 def _day(text: str) -> Optional[date]:
@@ -68,8 +105,7 @@ def parse_text(text: str, own_iban: str = "") -> Statement:
     account = ""
     for line in _lines(text):
         if not account and not bookings:
-            match = _IBAN.search(line)
-            account = match.group().replace(" ", "") if match else ""
+            account = find_iban(line)
         if _BALANCE.match(line):
             open_booking = None
             match = re.search(_DATE, line)
@@ -106,7 +142,7 @@ def parse_text(text: str, own_iban: str = "") -> Statement:
             open_booking.text += f" {line}"
         elif bookings and (not balances or balances[-1][2] < len(bookings)):
             bookings[-1].text += f" {line}" # purpose, payee
-    own = own_iban.replace(" ", "").upper()
+    own = compact_iban(own_iban)
     if own and own in re.sub(r"\s", "", text):
         account = own # not the one of a business partner
     statement = Statement(account=account)

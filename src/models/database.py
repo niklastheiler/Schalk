@@ -403,6 +403,7 @@ class DatabaseManager:
         self._connect(plaintext)
         self._restored = False
         self._closed = False
+        self._on_save_error = on_save_error
         self._writer = _BackgroundWriter(self.db_path, self.fernet, on_save_error)
 
     def _connect(self, plaintext=None):
@@ -460,14 +461,17 @@ class DatabaseManager:
         self._closed = True
 
     # --- Backups (see src/utils/backup.py; portable single file) ---
+    @property
+    def restored(self) -> bool:
+        """True once a backup replaced the database file: nothing is saved any more, the application must restart."""
+        return self._restored
+
     def snapshot(self) -> bytes:
         return self.memory_conn.serialize()
 
-    def restore_database(self, plaintext: bytes):
-        """
-        Replaces the database file with a backup, re-encrypted with this computer's key.
-        The application must be restarted afterwards.
-        """
+    @staticmethod
+    def check_restorable(plaintext: bytes):
+        """Raises ValueError unless plaintext is a healthy Schalk database."""
         # Make sure it really is a SQLite database before replacing anything
         check = sqlite3.connect(':memory:')
         try:
@@ -484,7 +488,19 @@ class DatabaseManager:
         if not {"invoices", "settings", "document_history"} <= tables:
             raise ValueError("Das Backup enthält keine Schalk-Datenbank.")
 
-        # No further background writes may overwrite the restored file
-        self._writer.close()
+    def restore_database(self, plaintext: bytes):
+        """
+        Replaces the database file with a backup, re-encrypted with this computer's key.
+        The application must be restarted afterwards. If writing fails, the file on disk is unchanged
+        and the current state keeps being saved as before.
+        """
+        self.check_restorable(plaintext)
+        try:
+            # No further background writes may overwrite the restored file
+            self._writer.close()
+            _write_atomic(self.db_path, FILE_MAGIC + self.fernet.encrypt(plaintext))
+        except BaseException:
+            # Atomic replace: the old file is untouched, so the running instance goes on saving into it
+            self._writer = _BackgroundWriter(self.db_path, self.fernet, self._on_save_error)
+            raise
         self._restored = True
-        _write_atomic(self.db_path, FILE_MAGIC + self.fernet.encrypt(plaintext))

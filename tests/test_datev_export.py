@@ -246,6 +246,40 @@ def test_missing_receipt_is_not_exported(controller, seller, tmp_path):
     assert not os.path.exists(target)
 
 
+def test_received_einvoice_in_another_currency(controller, seller, tmp_path, schemas):
+    """The amount in Schalk is in euros: it went to DATEV as dollars, split by the dollar amounts of the e-invoice."""
+    from src.utils.einvoice_parser import read_einvoice
+    from src.utils.invoice_documents import export_xrechnung
+    c = controller
+    invoice = c.get_invoice(CASES["Standard_19_7_Rabatt_Gutschrift"](c))
+    xrechnung = tmp_path / "rechnung.xml"
+    export_xrechnung(c, invoice, str(xrechnung))
+    xml = xrechnung.read_bytes()
+    xrechnung.write_bytes(xml.replace(b">EUR<", b">USD<").replace(b'currencyID="EUR"', b'currencyID="USD"'))
+    data = read_einvoice(str(xrechnung))
+    assert data.currency == "USD" and len(data.tax_rates) == 2
+    # Same number as the e-invoice, as in euros it would be split by tax rate
+    record = _receive(c, str(xrechnung), invoice.gross_amount, einvoice_format=data.format)
+    target = str(tmp_path / "eingang.zip")
+    assert DatevGenerator(c).export({INCOMING: [record]}, target).count == 1
+    check_schemas(target, schemas)
+    ((only,),) = (d["records"] for d in read(target))
+    assert only["currencyCode"] == "EUR" and only["amount"] == f"{invoice.gross_amount:.2f}" and "tax" not in only
+
+
+def test_receipt_dated_before_1980(controller, seller, tmp_path):
+    """ZIP cannot store such a time stamp; older versions archived receipts with the one of the original file."""
+    c = controller
+    invoice = _receive(c, RECEIPT, 10.0)
+    path = paths.resolve(invoice.file_path)
+    os.chmod(path, 0o600)
+    stamp = datetime(1975, 6, 1).timestamp()
+    os.utime(path, (stamp, stamp))
+    target = str(tmp_path / "eingang.zip")
+    assert DatevGenerator(c).export({INCOMING: [invoice]}, target).count == 1
+    assert len(read(target)) == 1
+
+
 # --- Format ---
 def test_text_rules():
     assert clean_text("„Dvořák“ – Œuvre…\nZeile\t2 😀", 60) == '"Dvorák" - OEuvre... Zeile 2'

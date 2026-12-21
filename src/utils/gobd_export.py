@@ -10,6 +10,7 @@ CSV: UTF-8, separator ";", decimal comma, dates DD.MM.YYYY, time stamps ISO 8601
 """
 import csv
 import io
+import logging
 import os
 import zipfile
 from dataclasses import dataclass, field
@@ -19,6 +20,8 @@ from xml.sax.saxutils import escape
 from src.models.database import BankStatement, BankTransaction, CashbookEntry, Customer, DocumentHistory, IncomingInvoice, Invoice, InvoiceItem, Payment
 from src.utils import paths
 from src.version import APP_NAME, APP_VERSION
+
+logger = logging.getLogger(__name__)
 
 # NUMBER: amounts with 2 decimals; DECIMAL4: quantities, prices and percentages with 4 decimals
 TEXT, NUMBER, DECIMAL4, DATE, INTEGER = "text", "number", "decimal4", "date", "integer"
@@ -117,7 +120,7 @@ TABLES = [
            lambda r: r.amount if r.entry_type == "Einnahme" else -r.amount),
         _c("buchungstext", "Buchungstext", TEXT, lambda r: r.description),
         _c("kategorie", "Kategorie", TEXT, lambda r: r.category),
-        _c("steuersatz", "Umsatzsteuersatz in Prozent", NUMBER, lambda r: r.tax_percent or 0.0),
+        # No tax rate: the cash book does not ask for it (the stored value is only a default of the entry form)
         _c("storno", "Storno-Gegenbuchung (1 = ja)", INTEGER, lambda r: int(bool(r.is_storno))),
         _c("storno_zu_id", "Storniert Buchung (id)", INTEGER, lambda r: r.storno_of_id),
         _c("festgeschrieben_am", "Zeitpunkt der Festschreibung", TEXT, lambda r: _timestamp(r.finalized_at)),
@@ -274,15 +277,25 @@ der zugehörigen Tabelle und lässt sich z. B. mit "certutil -hashfile <Datei> S
 """
 
 
-def export_gobd(controller, target: str, year: Optional[int] = None, include_documents: bool = True) -> dict:
+class ExportCounts(dict):
+    """{table name: number of rows, "Belege": documents in the export}; missing: documents not found in the archive."""
+
+    def __init__(self):
+        super().__init__()
+        self.missing: List[str] = []
+
+
+def export_gobd(controller, target: str, year: Optional[int] = None, include_documents: bool = True) -> ExportCounts:
     """
     Writes the export ZIP. year=None exports all years. Returns {table name: number of rows}.
     The ZIP is written to a temporary name first, so an interrupted export never leaves a half file behind.
+    An archived document that is missing is left out and reported in .missing (and as "Belege fehlen").
     """
-    counts, documents = {}, {}
+    counts, documents = ExportCounts(), {}
     temp = target + ".tmp"
     try:
-        with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as zipf:
+        # strict_timestamps=False: a document dated before 1980 must not stop the export
+        with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as zipf:
             with controller.get_session() as session:
                 for table in TABLES:
                     records = _rows(session, table, year)
@@ -302,9 +315,15 @@ def export_gobd(controller, target: str, year: Optional[int] = None, include_doc
             for name, source in sorted(documents.items()):
                 if os.path.isfile(source):
                     zipf.write(source, f"belege/{name}")
+                else:
+                    logger.warning("GoBD-Datenexport: Beleg fehlt im Archiv: %s", source)
+                    counts.missing.append(name)
         os.replace(temp, target)
     finally:
         if os.path.exists(temp):
             os.remove(temp)
-    counts["Belege"] = len(documents)
+    # Only what is really in the file
+    counts["Belege"] = len(documents) - len(counts.missing)
+    if counts.missing:
+        counts["Belege fehlen"] = len(counts.missing)
     return counts

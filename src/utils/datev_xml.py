@@ -239,7 +239,8 @@ class Package:
             raise DatevError(f"DATEV nimmt höchstens {MAX_DOCUMENTS} Belege je Datei an. Bitte einen kürzeren Zeitraum wählen.")
         partial = target + ".part" # an interrupted export leaves no incomplete ZIP behind
         try:
-            with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as archive:
+            # strict_timestamps=False: a receipt dated before 1980 must not stop the export
+            with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as archive:
                 archive.writestr("document.xml", document_xml(self.documents, datetime.now()))
                 for name, content in self._files.items():
                     if isinstance(content, bytes):

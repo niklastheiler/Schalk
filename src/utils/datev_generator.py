@@ -195,7 +195,9 @@ class DatevGenerator:
             except Exception:
                 logger.exception("E-Rechnung %s konnte nicht gelesen werden", receipt)
         records = [Record(amount)]
-        if data:
+        # The amount in Schalk is always in euros (the upload asks for it in another currency), so it goes to DATEV
+        # as EUR and an e-invoice in another currency is not split: its amounts per tax rate are not in euros.
+        if data and data.currency.upper() == "EUR":
             # Not if a deposit was deducted or the amount was corrected: then the split is up to the tax advisor.
             # Credit notes carry positive amounts in the e-invoice, Schalk stores them as negative.
             total = sum(_money(gross) for gross in data.tax_rates.values())
@@ -214,7 +216,6 @@ class DatevGenerator:
             PAYABLE, self._folder("datev_payable_folder"), day, f"Eingangsrechnung_{day:%Y%m%d}_{number}", records,
             {
                 "invoiceId": number,
-                "currencyCode": data.currency if data else "EUR",
                 "bookingText": clean_text(invoice.description, 60),
                 "information": clean_text(information, 120),
                 # Received invoices are paid when they are uploaded to Schalk. DATEV needs a date for it (shown in
