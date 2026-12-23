@@ -10,6 +10,7 @@ from src.utils import paths
 from src.utils.document_colors import DEFAULT_DOCUMENT_COLOR, document_color
 from src.utils.signal_bus import SignalBus
 from src.views.analysis_interface import AnalysisInterface
+from src.views.auto_backup import AutoBackup
 from src.views.bank_statement_interface import BankStatementInterface
 from src.views.common import MONTH_NAMES, ask_discard_changes
 from src.views.cashbook_interface import CashbookInterface
@@ -131,6 +132,7 @@ class MainWindow(FluentWindow):
         self._mouse_navigation = _MouseNavigation.attach(self)
 
         self.updates = UpdateNotifier(self)
+        self.auto_backup = AutoBackup(self)
         SignalBus.get().saveFailed.connect(self._on_save_failed)
         # Overdue invoices are re-evaluated hourly so a long running session stays correct
         self._overdue_timer = QTimer(self, interval=60 * 60 * 1000)
@@ -181,6 +183,7 @@ class MainWindow(FluentWindow):
             self.stackedWidget.addWidget(page)
             if attribute == "settings_interface":
                 page.updateCheckRequested.connect(self.updates.check_now)
+                page.autoBackupRequested.connect(self.auto_backup.run_now)
         return page
 
     def _open_page(self, attribute: str, *_checked):
@@ -304,13 +307,20 @@ class MainWindow(FluentWindow):
             QTimer.singleShot(300, self, self.remind_of_backup)
 
     def remind_of_backup(self):
-        """At the start of every month (and on each start until it is done): ask for a backup."""
+        """
+        At the start of every month (and on each start until it is done): ask for a backup. With automatic backups
+        nothing is asked, only a missing one of today is made up for.
+        """
+        if self.auto_backup.enabled():
+            self.auto_backup.run_if_due()
+            return
         if not self.backup_due():
             return
         month = f"{MONTH_NAMES[datetime.now().month - 1]} {datetime.now().year}"
         box = MessageBox("Monatliches Backup",
                          f"Für {month} wurde noch kein Backup erstellt. Ein Backup sichert alle Daten und Dokumente in einer "
-                         "Datei, z. B. auf einem USB-Stick, und schützt sie bei einem Defekt oder PC-Wechsel.",
+                         "Datei, z. B. auf einem USB-Stick, und schützt sie bei einem Defekt oder PC-Wechsel.\n\n"
+                         "Tipp: Unter Einstellungen > Sicherheit & GoBD lässt sich ein Ordner für automatische Backups wählen.",
                          self)
         box.yesButton.setText("Backup jetzt erstellen")
         box.cancelButton.setText("Später")
@@ -344,6 +354,11 @@ class MainWindow(FluentWindow):
                 return
         try:
             # Wait for the background writer so no change is lost
+            if self.auto_backup.enabled():
+                # Saved first: the backup takes a moment and Windows may not wait for it when it shuts down
+                self.db_controller.db.save()
+                self.db_controller.db.flush()
+                self.auto_backup.run_on_close()
             self.db_controller.close()
         except Exception as e:
             QMessageBox.critical(self, "Schalk", f"Die letzten Änderungen konnten nicht gespeichert werden:\n{e}\n\n"

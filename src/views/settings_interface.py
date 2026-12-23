@@ -13,7 +13,7 @@ from src.utils.validation import (attach_tax_number_format, contact_problems, ge
                                   is_valid_tax_number, phone_validator)
 from src.controllers.db_controller import DBController, DEFAULT_PAYMENT_TERMS
 from src.utils import paths
-from src.utils.backup import create_backup, restore_backup
+from src.utils.backup import DAYS_KEPT, MONTHS_KEPT, create_backup, daily_backups, restore_backup
 from src.utils.document_colors import DEFAULT_DOCUMENT_COLOR, DOCUMENT_COLORS
 from src.utils.signal_bus import SignalBus
 from src.version import APP_AUTHOR, APP_NAME, APP_VERSION
@@ -57,6 +57,20 @@ DATEV_FIELDS = [
 ALL_YEARS = "Alle Jahre"
 
 
+def _is_inside(path: str, folder: str) -> bool:
+    path, folder = (os.path.normcase(os.path.realpath(p)) for p in (path, folder))
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
+
+
+def _on_same_drive(directory: str) -> bool:
+    """False for a OneDrive folder: it lies on the same drive, but its files are also stored online."""
+    clouds = [os.environ.get(name) for name in ("OneDrive", "OneDriveCommercial", "OneDriveConsumer")]
+    if any(cloud and _is_inside(directory, cloud) for cloud in clouds):
+        return False
+    drives = [os.path.splitdrive(os.path.realpath(p))[0].lower() for p in (directory, paths.DATA_DIR)]
+    return drives[0] == drives[1]
+
+
 class GoBDExportDialog(MessageBoxBase):
     def __init__(self, years: list, parent=None):
         super().__init__(parent)
@@ -83,6 +97,7 @@ class GoBDExportDialog(MessageBoxBase):
 class SettingsInterface(UnsavedChanges, QWidget):
     integrityChecked = Signal(list)
     updateCheckRequested = Signal()
+    autoBackupRequested = Signal()
     backupFinished = Signal(str, str) # path, error message ("" = success)
 
     def __init__(self, db_controller: DBController, parent=None):
@@ -208,6 +223,31 @@ class SettingsInterface(UnsavedChanges, QWidget):
             self.edits[key].setMaxLength(40)
         return tab
 
+    def _add_auto_backup_section(self, layout: QVBoxLayout):
+        layout.addWidget(SubtitleLabel("Automatisches Backup"))
+        text = BodyLabel(
+            "Schalk speichert bei jedem Schließen ein vollständiges Backup in diesen Ordner, eine Datei pro Tag. Aufbewahrt werden "
+            f"die letzten {DAYS_KEPT} Tage, dazu je ein Backup der vergangenen {MONTHS_KEPT} Monate und jedes abgeschlossenen Jahres.\n"
+            "Am besten einen USB-Stick, eine externe Festplatte oder ein Netzlaufwerk wählen. Die Backups sind nicht verschlüsselt.")
+        text.setWordWrap(True)
+        layout.addWidget(text)
+        self.autoBackupLabel = BodyLabel()
+        self.autoBackupLabel.setWordWrap(True)
+        self.autoBackupLabel.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(self.autoBackupLabel)
+        layout.addSpacing(8)
+        buttons = QHBoxLayout()
+        self.autoBackupBtn = PrimaryPushButton("Ordner auswählen")
+        self.autoBackupBtn.clicked.connect(self.choose_backup_dir)
+        self.autoBackupOffBtn = PushButton("Ausschalten")
+        self.autoBackupOffBtn.clicked.connect(self.switch_off_auto_backup)
+        buttons.addWidget(self.autoBackupBtn)
+        buttons.addWidget(self.autoBackupOffBtn)
+        buttons.addStretch(1)
+        layout.addLayout(buttons)
+        SignalBus.get().settingsChanged.connect(self._show_auto_backup)
+        self._show_auto_backup()
+
     def _add_backup_section(self, layout: QVBoxLayout):
         layout.addWidget(SubtitleLabel("Backup & Wiederherstellung"))
         text = BodyLabel(
@@ -259,6 +299,8 @@ class SettingsInterface(UnsavedChanges, QWidget):
         buttons.addWidget(self.gobdExportBtn)
         buttons.addStretch(1)
         layout.addLayout(buttons)
+        layout.addSpacing(24)
+        self._add_auto_backup_section(layout)
         layout.addSpacing(24)
         self._add_backup_section(layout)
         layout.addSpacing(24)
@@ -420,8 +462,49 @@ class SettingsInterface(UnsavedChanges, QWidget):
         else:
             notify_success(self, "GoBD-Datenexport erstellt", target, duration=5000)
 
-    def _backup_folders(self) -> dict:
-        return {"app_data": paths.APP_DATA_DIR, "assets": paths.ASSETS_DIR}
+    def _show_auto_backup(self):
+        directory = self.db_controller.get_setting("backup_dir")
+        last = self.db_controller.get_setting("last_auto_backup")
+        text = f"Ordner: {directory}" if directory else "Ausgeschaltet: noch kein Ordner gewählt"
+        if directory:
+            text += f"\nLetztes Backup: {datetime.fromisoformat(last):%d.%m.%Y, %H:%M} Uhr" if last else "\nNoch kein Backup erstellt"
+        self.autoBackupLabel.setText(text)
+        self.autoBackupOffBtn.setVisible(bool(directory))
+
+    def choose_backup_dir(self):
+        c = self.db_controller
+        directory = QFileDialog.getExistingDirectory(self, "Ordner für automatische Backups",
+                                                     c.get_setting("backup_dir") or paths.desktop_path(""))
+        if not directory:
+            return
+        directory = os.path.normpath(directory)
+        if _is_inside(directory, paths.DATA_DIR):
+            show_message(self, "Anderer Ordner nötig", "Das ist der Datenordner von Schalk selbst. Bitte einen Ordner außerhalb wählen.")
+            return
+        try:
+            existing = daily_backups(directory)
+        except OSError as e:
+            notify_error(self, "Ordner nicht lesbar", str(e))
+            return
+        if existing and c.is_empty():
+            # New computer: the empty database must not replace a good backup of today
+            show_message(self, "Zuerst das Backup einspielen",
+                         f"In diesem Ordner liegen schon Backups, das neueste ist {max(existing, key=lambda n: n[-17:])}. In Schalk sind noch "
+                         "keine Daten. Bitte zuerst das Backup einspielen und danach den Ordner wählen.")
+            return
+        if _on_same_drive(directory) and not confirm(
+                self, "Gleiches Laufwerk",
+                "Dieser Ordner liegt auf demselben Laufwerk wie die Daten von Schalk. Geht der Computer kaputt, ist das Backup "
+                "wahrscheinlich auch weg. Besser ist ein USB-Stick, eine externe Festplatte oder ein Netzlaufwerk.\n\n"
+                "Trotzdem diesen Ordner verwenden?"):
+            return
+        c.set_settings({"backup_dir": directory, "last_auto_backup": ""})
+        self.autoBackupRequested.emit()
+
+    def switch_off_auto_backup(self):
+        if confirm(self, "Automatische Backups ausschalten",
+                   "Beim Schließen wird dann kein Backup mehr erstellt. Vorhandene Backups bleiben erhalten.\n\nAusschalten?"):
+            self.db_controller.set_setting("backup_dir", "")
 
     def export_backup(self):
         path, _ = QFileDialog.getSaveFileName(self, "Backup speichern unter...",
@@ -430,7 +513,7 @@ class SettingsInterface(UnsavedChanges, QWidget):
         if not path:
             return
         # The state of this moment; packing all documents runs in the background
-        snapshot, folders = self.db_controller.db.snapshot(), self._backup_folders()
+        snapshot, folders = self.db_controller.db.snapshot(), paths.backup_folders()
         self.exportBtn.setEnabled(False)
         self.exportBtn.setText("Backup wird erstellt...")
 
@@ -471,7 +554,7 @@ class SettingsInterface(UnsavedChanges, QWidget):
         error = ""
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            restore_backup(db, path, self._backup_folders())
+            restore_backup(db, path, paths.backup_folders())
         except Exception as e:
             logger.exception("Backup-Import fehlgeschlagen")
             error = str(e) or type(e).__name__

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.9
+
+- Automatisches Backup: Schalk speichert bei jedem Schließen ein vollständiges Backup in einen Ordner deiner Wahl (Einstellungen, Reiter „Sicherheit & GoBD“)
+- Aufbewahrt werden die letzten 30 Tage, je ein Backup der vergangenen 12 Monate und eines pro abgeschlossenem Jahr; ein fehlendes Backup von heute wird im Hintergrund nachgeholt
+- Jedes Backup wird nach dem Schreiben noch einmal gelesen und geprüft
+- Tabellen: Der Rahmen schließt jetzt auch die Kopfzeile ein
+
 ## 1.8.1
 
 - Behoben: Backup, GoBD- und DATEV-Export brachen ab, wenn ein Beleg ein Dateidatum vor 1980 hatte

@@ -466,6 +466,10 @@ class DatabaseManager:
         """True once a backup replaced the database file: nothing is saved any more, the application must restart."""
         return self._restored
 
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
     def snapshot(self) -> bytes:
         return self.memory_conn.serialize()
 
