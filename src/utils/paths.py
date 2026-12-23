@@ -36,6 +36,11 @@ TEMP_DOCUMENTS_DIR = os.path.join(tempfile.gettempdir(), "Schalk")
 _DATA_FOLDERS = ("app_data", "assets")
 
 
+def backup_folders() -> dict:
+    """{name in the backup: folder} of all documents."""
+    return {"app_data": APP_DATA_DIR, "assets": ASSETS_DIR}
+
+
 def resolve(stored: str) -> str:
     """
     Current location of an archived file. The database keeps the path the file had when it was archived;

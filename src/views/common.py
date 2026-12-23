@@ -142,10 +142,34 @@ def _svg_renderer(path: str) -> QSvgRenderer:
     return QSvgRenderer(path)
 
 
+class GridHeaderView(QHeaderView):
+    """Continues the thin frame of GridTableView around the column titles."""
+
+    def __init__(self, parent=None):
+        super().__init__(Qt.Horizontal, parent)
+        self.setSectionsClickable(True)
+        self.setHighlightSections(True)
+        self._frame_pen = QPen(QColor(GRID_FRAME_COLOR), 0)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.count():
+            return
+        right = min(self.viewport().width(), self.length() - self.offset()) - 1
+        bottom = self.viewport().height() - 1
+        painter = QPainter(self.viewport())
+        painter.setPen(self._frame_pen)
+        painter.drawLine(0, 0, right, 0)
+        painter.drawLine(0, 0, 0, bottom)
+        painter.drawLine(right, 0, right, bottom)
+        painter.drawLine(0, bottom, right, bottom)
+        painter.end()
+
+
 class GridTableView(TableView):
     """
     Table on a white surface with fine lines: clear lines between the rows, lighter ones between the columns and
-    a thin frame around the rows. Drawn by the table itself: a style sheet or style of its own would interfere
+    a thin frame around the rows and the header (GridHeaderView). Drawn by the table itself: a style sheet or style of its own would interfere
     with the one of the UI library.
 
     Made for a RecordTableModel behind a filter proxy (ListPage). Its cells are painted here too, in one pass per
@@ -169,6 +193,10 @@ class GridTableView(TableView):
         self._icons = _IconImages()
         # One even fill: the lines separate the rows, stripes are not needed (colours mark state and selection)
         self.setAlternatingRowColors(False)
+        header = GridHeaderView(self)
+        self.setHorizontalHeader(header)
+        # Scrolling sideways moves the painted pixels, but the frame stays at the edges
+        self.horizontalScrollBar().valueChanged.connect(header.viewport().update)
 
     def showGrid(self) -> bool:
         return True
@@ -258,7 +286,7 @@ class GridTableView(TableView):
             y = self.rowViewportPosition(row) + self.rowHeight(row) - 1
             if 0 <= y < bottom:
                 painter.drawLine(0, y, right, y)
-        # Frame: left, right and bottom (the header closes it at the top)
+        # Frame: left, right and bottom (GridHeaderView draws the upper part)
         painter.setPen(self._frame_pen)
         painter.drawLine(0, 0, 0, bottom)
         painter.drawLine(right, 0, right, bottom)

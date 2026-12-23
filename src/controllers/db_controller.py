@@ -48,7 +48,7 @@ UNPAID_STATUSES = ("Offen", "Überfällig")
 DEFAULT_PAYMENT_TERMS = 14
 NO_ITEMS_MESSAGE = "Rechnungen und Angebote benötigen mindestens eine Position mit Bezeichnung."
 # Technical settings whose changes are not worth a history entry
-UNLOGGED_SETTINGS = {"last_backup", "datev_export_dir"}
+UNLOGGED_SETTINGS = {"last_backup", "last_auto_backup", "datev_export_dir"}
 # Statuses a new or edited draft may get; every later status is set by update_invoice_status / record_payment
 EDITOR_STATUSES = ("Entwurf", "Offen")
 INVOICE_NUMBER_PATTERN = re.compile(r"RE(\d{4})\d{2}(\d+)")
@@ -319,6 +319,10 @@ class DBController:
         self._settings.update(values)
         self.db.save()
         SignalBus.get().settingsChanged.emit()
+
+    def is_empty(self) -> bool:
+        """True if nothing was entered yet, e.g. on a new computer before the backup is restored."""
+        return not any(self._caches[name].by_id for name in ("customers", "invoices", "incoming", "cashbook"))
 
     def get_payment_terms(self) -> int:
         try:
