@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.0.1
+
+- Abhängigkeiten aktualisiert (Dependabot): Bump pypdf from 7.4.1 to 7.4.2 in the python-packages group
+
 ## 1.9
 
 - Automatisches Backup: Schalk speichert bei jedem Schließen ein vollständiges Backup in einen Ordner deiner Wahl (Einstellungen, Reiter „Sicherheit & GoBD“)
